@@ -1,0 +1,1364 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public trader profile for fbm forex users (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "traderHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\.]+$"
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "traderHandle", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII isolated from public user profiles.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "SharedTrade": {
+      "title": "SharedTrade",
+      "description": "Public forex trade setup published exclusively by the website owner. VIP setups store masked placeholders publicly while real levels live in vipPayloads.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["OFF", "MARKET", "LIMIT"],
+          "description": "Optional order execution type (Off, Market, or Limit Order)."
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["5m", "15m", "1H", "4H", "1D"]
+        },
+        "entryPrice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "stopLoss": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "tp1": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "tp2": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "riskPct": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "IN_PROFIT", "TP1_HIT", "CLOSED_WIN", "CLOSED_LOSS"]
+        },
+        "setupType": {
+          "type": "string",
+          "enum": ["High Conviction", "Swing Setup", "Intraday Scalp", "Breakout", "Off"]
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "snapshotUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "outcomeImageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isVip": {
+          "type": "boolean"
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "copiedCount": {
+          "type": "number"
+        },
+        "resultPips": {
+          "type": "number"
+        },
+        "partialPips": {
+          "type": "number",
+          "description": "Optional partial profit pips banked at TP1 or mid-trade scale-out."
+        },
+        "timelineCount": {
+          "type": "number",
+          "description": "Count of chronological lifecycle updates logged for this setup."
+        },
+        "autoTriggerAlerts": {
+          "type": "boolean",
+          "description": "When true, automatically dispatches Telegram/status updates when live price reaches TP1, TP2, SL, or Limit Entry while the owner workspace is open."
+        },
+        "telegramTarget": {
+          "type": "string",
+          "enum": ["AUTO", "VIP_ONLY", "FREE_ONLY", "BOTH"],
+          "description": "Persisted Telegram delivery target so subsequent updates respect VIP-only or dual-channel routing."
+        },
+        "autoProfitAlertEnabled": {
+          "type": "boolean",
+          "description": "When true, automatically sends a Running in Profit alert when live price reaches autoProfitPips."
+        },
+        "autoProfitPips": {
+          "type": "number",
+          "description": "Floating pips/points milestone to trigger an automatic Running in Profit alert."
+        },
+        "autoProfitMoveSlBe": {
+          "type": "boolean",
+          "description": "When true, moves Stop Loss to breakeven when the Running in Profit pip milestone triggers."
+        },
+        "autoNearTp1Enabled": {
+          "type": "boolean",
+          "description": "When true, dispatches an approaching-TP1 Telegram alert when live price is within buffer pips of TP1."
+        },
+        "autoNearTp2Enabled": {
+          "type": "boolean",
+          "description": "When true, dispatches an approaching-TP2 Telegram alert when live price is within buffer pips of TP2."
+        },
+        "autoNearTpBufferPips": {
+          "type": "number",
+          "description": "Custom proximity buffer in pips/points before TP1 or TP2 to trigger approaching alerts."
+        },
+        "telegramMessageRefs": {
+          "type": "array",
+          "description": "Channel role and Telegram message ID references (e.g. free:42 or vip:19) bounded to 10 entries for syncing emoji reactions."
+        },
+        "telegramReactionCount": {
+          "type": "number",
+          "description": "Total emoji reactions received on linked Telegram channel posts for this trade."
+        },
+        "telegramReactionSummary": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Compact formatted emoji reaction breakdown synced from Telegram channel posts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "authorName",
+        "symbol",
+        "side",
+        "timeframe",
+        "entryPrice",
+        "stopLoss",
+        "riskPct",
+        "status",
+        "setupType",
+        "notes",
+        "likesCount",
+        "copiedCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VipPayload": {
+      "title": "VipPayload",
+      "description": "Gated entry, stop-loss, targets, notes, and chart URLs readable solely by the website owner and approved VIP members.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryPrice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "stopLoss": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "tp1": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "tp2": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "snapshotUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "outcomeImageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "timeline": {
+          "type": "array",
+          "description": "Optional chronological lifecycle updates for VIP trades (strictly bounded to 30 entries)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tradeId",
+        "entryPrice",
+        "stopLoss",
+        "notes",
+        "updatedAt"
+      ]
+    },
+    "TradeTimelineEvent": {
+      "title": "TradeTimelineEvent",
+      "description": "Immutable chronological lifecycle event for a shared trade setup (entry, running in profit, TP1, or final outcome).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["PUBLISHED", "RUNNING", "TP1_HIT", "CLOSED_WIN", "CLOSED_LOSS", "LEVELS_EDITED", "REOPENED"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "IN_PROFIT", "TP1_HIT", "CLOSED_WIN", "CLOSED_LOSS"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "pips": {
+          "type": "number"
+        },
+        "partialPips": {
+          "type": "number"
+        },
+        "movedToBreakeven": {
+          "type": "boolean"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "tradeId",
+        "authorId",
+        "kind",
+        "status",
+        "note",
+        "createdAt"
+      ]
+    },
+    "VipMember": {
+      "title": "VipMember",
+      "description": "VIP membership request and approval record managed by the website owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "traderHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REVOKED"]
+        },
+        "requestNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "expiresAtMs": {
+          "type": "number",
+          "description": "Optional VIP expiration epoch milliseconds (0 or omitted means lifetime)."
+        },
+        "inviteCodeId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "traderHandle",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VipInvite": {
+      "title": "VipInvite",
+      "description": "Single-use VIP invite code generated by the website owner with duration and optional expiration.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "durationDays": {
+          "type": "number"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "used": {
+          "type": "boolean"
+        },
+        "usedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usedByHandle": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "usedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "durationDays", "used", "createdBy", "createdAt"]
+    },
+    "TraderJournalEntry": {
+      "title": "TraderJournalEntry",
+      "description": "Private per-user saved setup and execution journal record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["5m", "15m", "1H", "4H", "1D"]
+        },
+        "bookmarked": {
+          "type": "boolean"
+        },
+        "taken": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["OPEN", "WIN", "LOSS", "BREAKEVEN"]
+        },
+        "personalPips": {
+          "type": "number"
+        },
+        "lotSize": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "tradeId",
+        "symbol",
+        "side",
+        "timeframe",
+        "bookmarked",
+        "taken",
+        "outcome",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OwnerDraft": {
+      "title": "OwnerDraft",
+      "description": "Private unpublished trade setup or desk note visible strictly to the website owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL"]
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["OFF", "MARKET", "LIMIT"],
+          "description": "Optional order execution type (Off, Market, or Limit Order)."
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["5m", "15m", "1H", "4H", "1D"]
+        },
+        "entryPrice": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "stopLoss": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "tp1": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "tp2": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "riskPct": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "setupType": {
+          "type": "string",
+          "enum": ["High Conviction", "Swing Setup", "Intraday Scalp", "Breakout", "Off"]
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "privateNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "snapshotUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "outcomeImageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isVip": {
+          "type": "boolean"
+        },
+        "telegramTarget": {
+          "type": "string",
+          "enum": ["AUTO", "VIP_ONLY", "FREE_ONLY", "BOTH"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "symbol",
+        "side",
+        "timeframe",
+        "setupType",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeskPost": {
+      "title": "DeskPost",
+      "description": "Official market outlook published by the website owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelPlatform": {
+          "type": "string",
+          "enum": ["Telegram", "YouTube", "X", "Instagram", "TradingView", "Discord"]
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "timeframe": {
+          "type": "string",
+          "enum": ["5m", "15m", "30m", "1H", "4H", "1D", "1W"]
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1000
+        },
+        "bias": {
+          "type": "string",
+          "enum": ["Bullish", "Bearish", "Neutral"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "channelPlatform",
+        "symbol",
+        "headline",
+        "body",
+        "bias",
+        "likesCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EconomicEvent": {
+      "title": "EconomicEvent",
+      "description": "High-impact forex macro calendar event managed by the website owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "ALL"]
+        },
+        "impact": {
+          "type": "string",
+          "enum": ["HIGH", "MEDIUM"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "scheduledAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "forecast": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "previous": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "actual": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "actualTone": {
+          "type": "string",
+          "enum": ["BEAT", "MISS", "INLINE"]
+        },
+        "pauseTrading": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "currency",
+        "impact",
+        "title",
+        "scheduledAt",
+        "pauseTrading",
+        "updatedAt"
+      ]
+    },
+    "TradeLike": {
+      "title": "TradeLike",
+      "description": "User reaction record on a shared trade or desk post.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "ChannelFollow": {
+      "title": "ChannelFollow",
+      "description": "User's followed social channel record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "channelId", "createdAt"]
+    },
+    "SocialChannel": {
+      "title": "SocialChannel",
+      "description": "Official fbm forex social media channel entry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["Telegram", "YouTube", "X", "Instagram", "TradingView", "Discord"]
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "followers": {
+          "type": "number"
+        },
+        "cadence": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "platform",
+        "handle",
+        "url",
+        "description",
+        "followers",
+        "cadence",
+        "updatedAt"
+      ]
+    },
+    "AlertSubscriber": {
+      "title": "AlertSubscriber",
+      "description": "Email alert subscriber (PII readable only by website owner).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "email", "createdAt"]
+    },
+    "AlertDispatch": {
+      "title": "AlertDispatch",
+      "description": "Owner-only log of automated Telegram and Email alert dispatches.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tradeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "telegramStatus": {
+          "type": "string",
+          "enum": ["sent", "not_configured", "failed", "skipped"]
+        },
+        "emailStatus": {
+          "type": "string",
+          "enum": ["sent", "not_configured", "failed", "skipped"]
+        },
+        "recipientCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "symbol",
+        "headline",
+        "telegramStatus",
+        "emailStatus",
+        "recipientCount",
+        "createdAt"
+      ]
+    },
+    "LiveChatSession": {
+      "title": "LiveChatSession",
+      "description": "Time-boxed live Q&A chat room created, extended, and ended exclusively by the website owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "expiresAtMs": {
+          "type": "number"
+        },
+        "extensionCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LIVE", "ENDED"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerName",
+        "title",
+        "topic",
+        "durationMinutes",
+        "expiresAtMs",
+        "extensionCount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveChatMessage": {
+      "title": "LiveChatMessage",
+      "description": "Real-time Q&A message inside a timed live chat session.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["OWNER", "TRADER"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["MESSAGE", "SYSTEM"]
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "replyToAuthor": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "replyToSnippet": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "senderId",
+        "senderName",
+        "senderRole",
+        "kind",
+        "body",
+        "createdAt"
+      ]
+    },
+    "ScheduledCampaign": {
+      "title": "ScheduledCampaign",
+      "description": "Owner-configured recurring Telegram broadcast campaign with customizable schedule and rotating message index.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["BROKER_RECOMMENDATION", "MOTIVATION", "MARKET_NOTE", "WEEKLY_RECAP"]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["EXTERNAL_24_7", "APP_AUTO"]
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["WEEKLY", "DAILY", "EVERY_N_DAYS"]
+        },
+        "intervalDays": {
+          "type": "number"
+        },
+        "dayOfWeek": {
+          "type": "number"
+        },
+        "timeOfDay": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "nextIndex": {
+          "type": "number"
+        },
+        "nextRunAtMs": {
+          "type": "number"
+        },
+        "lastSentAtMs": {
+          "type": "number"
+        },
+        "lastSentTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "totalSentCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorId",
+        "name",
+        "category",
+        "enabled",
+        "executionMode",
+        "frequency",
+        "intervalDays",
+        "dayOfWeek",
+        "timeOfDay",
+        "timezone",
+        "nextIndex",
+        "nextRunAtMs",
+        "totalSentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduledCampaignMessage": {
+      "title": "ScheduledCampaignMessage",
+      "description": "Individual rotating message template inside a scheduled broadcast campaign.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "campaignId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "ctaUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^https://.*"
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "campaignId",
+        "authorId",
+        "title",
+        "body",
+        "sortOrder",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public trader display profiles keyed by Firebase Auth UID."
+    },
+    "/userProfiles/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private PII (email) restricted strictly to the profile owner."
+    },
+    "/userProfiles/{userId}/follows/{channelId}": {
+      "schema": { "$ref": "#/entities/ChannelFollow" },
+      "description": "Social channels followed by the authenticated user."
+    },
+    "/userProfiles/{userId}/journal/{tradeId}": {
+      "schema": { "$ref": "#/entities/TraderJournalEntry" },
+      "description": "Private saved setups and execution journal entries owned by the authenticated trader."
+    },
+    "/sharedTrades/{tradeId}": {
+      "schema": { "$ref": "#/entities/SharedTrade" },
+      "description": "Publicly readable forex trade setups published exclusively by the owner."
+    },
+    "/sharedTrades/{tradeId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/TradeLike" },
+      "description": "Per-user likes on a shared trade."
+    },
+    "/sharedTrades/{tradeId}/timeline/{eventId}": {
+      "schema": { "$ref": "#/entities/TradeTimelineEvent" },
+      "description": "Immutable chronological trade lifecycle updates for non-VIP public trades."
+    },
+    "/vipPayloads/{tradeId}": {
+      "schema": { "$ref": "#/entities/VipPayload" },
+      "description": "Secret levels and chart markups for VIP-gated trades readable solely by the owner and approved VIP members."
+    },
+    "/vipMembers/{userId}": {
+      "schema": { "$ref": "#/entities/VipMember" },
+      "description": "VIP membership requests and owner-controlled approval statuses."
+    },
+    "/vipInvites/{codeId}": {
+      "schema": { "$ref": "#/entities/VipInvite" },
+      "description": "Single-use VIP invite codes generated by the owner for automated trader redemption."
+    },
+    "/ownerDrafts/{draftId}": {
+      "schema": { "$ref": "#/entities/OwnerDraft" },
+      "description": "Private unpublished trade drafts visible and editable only by the website owner."
+    },
+    "/deskPosts/{postId}": {
+      "schema": { "$ref": "#/entities/DeskPost" },
+      "description": "Market outlook posts published exclusively by the website owner."
+    },
+    "/deskPosts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/TradeLike" },
+      "description": "Per-user likes on a market outlook post."
+    },
+    "/economicEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/EconomicEvent" },
+      "description": "High-impact economic calendar events managed by the website owner."
+    },
+    "/socialChannels/{channelId}": {
+      "schema": { "$ref": "#/entities/SocialChannel" },
+      "description": "Official fbm forex social links and handles managed by the owner."
+    },
+    "/alertSubscribers/{subId}": {
+      "schema": { "$ref": "#/entities/AlertSubscriber" },
+      "description": "Email alert subscribers readable and manageable only by the website owner."
+    },
+    "/alertDispatches/{dispatchId}": {
+      "schema": { "$ref": "#/entities/AlertDispatch" },
+      "description": "Audit log of Telegram and Email alert broadcasts triggered by the owner."
+    },
+    "/liveChatSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveChatSession" },
+      "description": "Time-boxed live Q&A chat rooms managed by the website owner."
+    },
+    "/liveChatSessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveChatMessage" },
+      "description": "Real-time messages inside a timed Q&A chat room."
+    },
+    "/scheduledCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/ScheduledCampaign" },
+      "description": "Owner-only recurring broadcast schedules for rotating broker recommendations and future motivations."
+    },
+    "/scheduledCampaigns/{campaignId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ScheduledCampaignMessage" },
+      "description": "Rotating message variations belonging to a scheduled campaign."
+    }
+  }
+}

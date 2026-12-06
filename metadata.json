@@ -1,0 +1,6 @@
+{
+  "name": "fbm forex",
+  "description": "Real-time forex trading terminal with advanced technical analysis charts, live signal copying, and community channels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
