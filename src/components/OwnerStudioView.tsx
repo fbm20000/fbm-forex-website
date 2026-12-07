@@ -508,6 +508,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [linkTargetByRef, setLinkTargetByRef] = useState<Record<string, string>>({});
   const [tgLinkInputs, setTgLinkInputs] = useState<Record<string, string>>({});
   const [linkingTgBusy, setLinkingTgBusy] = useState(false);
+  const [dismissedTriggers, setDismissedTriggers] = useState<Record<string, string>>({});
 
   const prevTabRef = useRef<StudioTab>(activeTab);
   const [tabAnimDir, setTabAnimDir] = useState<'forward' | 'back'>('forward');
@@ -758,90 +759,63 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       const q =
         liveQuotes[trade.symbol.trim().toUpperCase()] ?? liveQuotes[trade.symbol];
       const metrics = calculateLiveTradeMetrics(trade, q?.price);
-      if (metrics?.trigger) {
+      if (metrics?.trigger && !dismissedTriggers[`${trade.id}:${metrics.trigger}`]) {
         alerts.push({ trade, metrics });
       }
     });
     return alerts;
-  }, [liveTrades, liveQuotes]);
+  }, [liveTrades, liveQuotes, dismissedTriggers]);
 
-  const handleQuickTriggerAction = (
+  const handleQuickTriggerAction = async (
     trade: SharedTrade,
     metrics: LiveTradeMetrics
   ) => {
-    setEditingTradeId(null);
-    setOutcomeTradeId(trade.id);
-    setOutcomeUploadErr(null);
-    setOutcomeImageInput(trade.outcomeImageUrl ?? '');
-    setShowOutcomePreview(false);
+    setDismissedTriggers((prev) => ({
+      ...prev,
+      [`${trade.id}:${metrics.trigger}`]: 'true',
+    }));
+
+    let targetStatus: TradeStatus = 'IN_PROFIT';
+    let pipsVal: number | undefined = undefined;
+    let note = '';
+    let moveBe = false;
 
     if (metrics.trigger === 'SL_HIT') {
-      setPartialPipsInput('');
-      setPipsInput(Math.abs(metrics.floatingPips).toFixed(1));
-      setMoveSlToBreakeven(false);
-      setOutcomeNoteInput(
-        `Stop Loss level reached near ${metrics.formattedPrice}.`
-      );
+      targetStatus = 'CLOSED_LOSS';
+      pipsVal = -Math.abs(metrics.floatingPips);
+      note = `Stop Loss level reached near ${metrics.formattedPrice}. (Catch-up sync)`;
     } else if (metrics.trigger === 'TP2_HIT') {
-      setPartialPipsInput(
-        trade.partialPips !== undefined && trade.partialPips !== 0
-          ? String(Math.abs(trade.partialPips))
-          : ''
-      );
-      setPipsInput(Math.max(0, metrics.floatingPips).toFixed(1));
-      setMoveSlToBreakeven(false);
-      setOutcomeNoteInput(
-        `TP2 target zone reached near ${metrics.formattedPrice}.`
-      );
+      targetStatus = 'CLOSED_WIN';
+      pipsVal = Math.max(0, metrics.floatingPips);
+      note = `TP2 target zone reached near ${metrics.formattedPrice}. (Catch-up sync)`;
     } else if (metrics.trigger === 'TP1_HIT') {
-      setPartialPipsInput(Math.max(0, metrics.floatingPips).toFixed(1));
-      setPipsInput('');
-      setMoveSlToBreakeven(true);
-      setOutcomeNoteInput(
-        `TP1 target zone reached near ${metrics.formattedPrice}. Securing partial profits and moving SL to breakeven.`
-      );
+      targetStatus = 'TP1_HIT';
+      pipsVal = Math.max(0, metrics.floatingPips);
+      moveBe = true;
+      note = `TP1 target zone reached near ${metrics.formattedPrice}. Securing partial profits and moving SL to breakeven (catch-up sync).`;
     } else if (metrics.trigger === 'PROFIT_TARGET') {
-      setPartialPipsInput('');
-      setPipsInput(Math.max(0, metrics.floatingPips).toFixed(1));
-      setMoveSlToBreakeven(Boolean(trade.autoProfitMoveSlBe));
-      setOutcomeNoteInput(
-        `Trade running +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} in profit near ${metrics.formattedPrice}.${
-          trade.autoProfitMoveSlBe ? ' Moving Stop Loss to breakeven.' : ''
-        }`
-      );
-    } else if (metrics.trigger === 'NEAR_TP1') {
-      setPartialPipsInput('');
-      setPipsInput(Math.max(0, metrics.floatingPips).toFixed(1));
-      setMoveSlToBreakeven(false);
-      setOutcomeNoteInput(
-        `Price approaching TP1 (${
-          metrics.distanceToTp1Pips !== null
-            ? `${metrics.distanceToTp1Pips.toFixed(1)} ${metrics.unitSuffix} away`
-            : 'close to target'
-        }, +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} floating).`
-      );
-    } else if (metrics.trigger === 'NEAR_TP2') {
-      setPartialPipsInput(
-        trade.partialPips !== undefined && trade.partialPips !== 0
-          ? String(Math.abs(trade.partialPips))
-          : ''
-      );
-      setPipsInput(Math.max(0, metrics.floatingPips).toFixed(1));
-      setMoveSlToBreakeven(false);
-      setOutcomeNoteInput(
-        `Price approaching TP2 (${
-          metrics.distanceToTp2Pips !== null
-            ? `${metrics.distanceToTp2Pips.toFixed(1)} ${metrics.unitSuffix} away`
-            : 'close to target'
-        }, +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} floating).`
-      );
+      targetStatus = 'IN_PROFIT';
+      pipsVal = Math.max(0, metrics.floatingPips);
+      moveBe = Boolean(trade.autoProfitMoveSlBe);
+      note = `Trade running +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} in profit near ${metrics.formattedPrice}.`;
+    } else if (metrics.trigger === 'NEAR_TP1' || metrics.trigger === 'NEAR_TP2') {
+      targetStatus = 'IN_PROFIT';
+      pipsVal = Math.max(0, metrics.floatingPips);
+      note = `Price approaching target near ${metrics.formattedPrice} (+${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} floating).`;
     } else if (metrics.trigger === 'LIMIT_FILLED') {
-      setPartialPipsInput('');
-      setPipsInput('');
-      setMoveSlToBreakeven(false);
-      setOutcomeNoteInput(
-        `Limit entry zone reached near ${metrics.formattedPrice}. Position active.`
-      );
+      targetStatus = 'ACTIVE';
+      pipsVal = undefined;
+      note = `Limit entry zone reached near ${metrics.formattedPrice}. Position active.`;
+    }
+
+    try {
+      await onUpdateTradeStatus(trade, targetStatus, pipsVal, true, {
+        notes: note,
+        moveSlToBreakeven: moveBe,
+        includeLinks: true,
+      });
+    } catch (err) {
+      console.error('Quick update error:', err);
     }
   };
 
