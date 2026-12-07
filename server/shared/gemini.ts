@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { cleanStr } from './http.ts';
+import { cleanStr } from './http.js';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 

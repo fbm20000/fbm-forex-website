@@ -1,11 +1,41 @@
 import crypto from 'node:crypto';
-import firebaseConfig from '../../firebase-applet-config.json';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function loadFirebaseProjectId(): string {
+  const envId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
+  if (envId) return envId;
+
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', '..', 'firebase-applet-config.json'),
+    '/var/task/firebase-applet-config.json',
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+          projectId?: unknown;
+        };
+        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+          return parsed.projectId.trim();
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return '';
+}
 
 export const OWNER_EMAIL = (
   process.env.OWNER_EMAIL?.trim() || 'ma12mobright@gmail.com'
 ).toLowerCase();
 
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
 
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';

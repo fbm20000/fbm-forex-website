@@ -1,4 +1,4 @@
-import { cleanStr } from './http.ts';
+import { cleanStr } from './http.js';
 
 export type CalendarCurrency =
   | 'USD'

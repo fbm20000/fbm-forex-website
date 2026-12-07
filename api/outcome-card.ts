@@ -1,9 +1,9 @@
-import { renderOutcomeCardPngBuffer } from '../server/shared/cards.ts';
+import { renderOutcomeCardPngBuffer } from '../server/shared/cards.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
   SECURITY_HEADERS,
-} from '../server/shared/http.ts';
+} from '../server/shared/http.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

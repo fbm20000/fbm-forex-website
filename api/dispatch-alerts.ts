@@ -1,13 +1,13 @@
-import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.ts';
+import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
   parseJsonBody,
-} from '../server/shared/http.ts';
+} from '../server/shared/http.js';
 import {
   dispatchOwnerAlerts,
   type DispatchPayload,
-} from '../server/shared/telegram.ts';
+} from '../server/shared/telegram.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

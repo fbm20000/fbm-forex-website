@@ -7,7 +7,7 @@ import {
   buildOutcomeCardSvg,
   buildSignalCardSvg,
   getSignalCardMeta,
-} from '../../src/utils/signalCardSvg.ts';
+} from '../../src/utils/signalCardSvg.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);

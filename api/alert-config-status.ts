@@ -1,9 +1,9 @@
-import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.ts';
+import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
-} from '../server/shared/http.ts';
-import { getOwnerAlertConfigStatus } from '../server/shared/telegram.ts';
+} from '../server/shared/http.js';
+import { getOwnerAlertConfigStatus } from '../server/shared/telegram.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

@@ -2269,7 +2269,8 @@ export default function App() {
           }),
         });
 
-        const data = (await resp.json()) as {
+        const rawText = await resp.text();
+        let data: {
           ok?: boolean;
           headline?: string;
           formattedMessage?: string;
@@ -2285,10 +2286,23 @@ export default function App() {
           recipientCount?: number;
           telegramMessageRefs?: string[];
           error?: string;
-        };
+        } = {};
+        if (rawText.trim()) {
+          try {
+            data = JSON.parse(rawText) as typeof data;
+          } catch {
+            showToast(
+              `Telegram server error (${resp.status}): ${rawText.slice(0, 120)}`
+            );
+            return null;
+          }
+        }
 
         if (!resp.ok || !data.ok) {
-          showToast(data.error || 'Failed to dispatch Telegram alert.');
+          showToast(
+            data.error ||
+              `Failed to dispatch Telegram alert (HTTP ${resp.status}).`
+          );
           return null;
         }
 
@@ -2526,6 +2540,16 @@ export default function App() {
             json.vipTelegramConfigured ? 'Connected' : 'Optional'
           }${vipCountText}`
         );
+      } else {
+        const errText = await resp.text();
+        let errMsg = `Alert status check failed (HTTP ${resp.status})`;
+        try {
+          const parsed = JSON.parse(errText) as { error?: string };
+          if (parsed?.error) errMsg = parsed.error;
+        } catch {
+          // Keep HTTP status message
+        }
+        showToast(errMsg);
       }
     } catch {
       showToast('Unable to check Telegram alert configuration status.');

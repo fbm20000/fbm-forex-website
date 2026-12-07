@@ -1,10 +1,10 @@
-import { authErrorStatus, verifyFirebaseToken } from '../../server/shared/auth.ts';
-import { signCloudinaryUpload } from '../../server/shared/cloudinary.ts';
+import { authErrorStatus, verifyFirebaseToken } from '../../server/shared/auth.js';
+import { signCloudinaryUpload } from '../../server/shared/cloudinary.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
   parseJsonBody,
-} from '../../server/shared/http.ts';
+} from '../../server/shared/http.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

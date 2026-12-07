@@ -1,13 +1,13 @@
-import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.ts';
+import { authErrorStatus, verifyFirebaseToken } from '../server/shared/auth.js';
 import {
   generateDeskInsight,
   type GeminiRequestBody,
-} from '../server/shared/gemini.ts';
+} from '../server/shared/gemini.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
   parseJsonBody,
-} from '../server/shared/http.ts';
+} from '../server/shared/http.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

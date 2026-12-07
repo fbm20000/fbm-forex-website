@@ -2,26 +2,26 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { CampaignCategory } from '../../src/types/trading.ts';
-import { buildFormattedCampaignAlert } from '../../src/utils/scheduleMath.ts';
+import type { CampaignCategory } from '../../src/types/trading.js';
+import { buildFormattedCampaignAlert } from '../../src/utils/scheduleMath.js';
 import {
   buildFormattedRecapAlert,
   buildFormattedTradeAlert,
-} from '../../src/utils/telegramPreview.ts';
-import type { VerifiedFirebaseUser } from './auth.ts';
-import { OWNER_EMAIL } from './auth.ts';
+} from '../../src/utils/telegramPreview.js';
+import type { VerifiedFirebaseUser } from './auth.js';
+import { OWNER_EMAIL } from './auth.js';
 import {
   renderOutcomeCardPngBuffer,
   renderSignalCardPngBuffer,
   resolveStaticTradeAsset,
-} from './cards.ts';
-import { getCloudinaryCredentials } from './cloudinary.ts';
+} from './cards.js';
+import { getCloudinaryCredentials } from './cloudinary.js';
 import {
   cleanStr,
   escapeHtml,
   isValidPublicHttpsUrl,
   resolvePublicSiteUrl,
-} from './http.ts';
+} from './http.js';
 
 export interface TelegramSingleChatStats {
   memberCount: number | null;

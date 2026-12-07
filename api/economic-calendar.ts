@@ -1,8 +1,8 @@
-import { getEconomicCalendarPayload } from '../server/shared/calendar.ts';
+import { getEconomicCalendarPayload } from '../server/shared/calendar.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
-} from '../server/shared/http.ts';
+} from '../server/shared/http.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

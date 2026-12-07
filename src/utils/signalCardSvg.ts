@@ -1,4 +1,4 @@
-import type { OrderSide, OrderType } from '../types/trading.ts';
+import type { OrderSide, OrderType } from '../types/trading.js';
 
 export interface SignalCardMeta {
   cleanSymbol: string;

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import type { VerifiedFirebaseUser } from './auth.ts';
-import { OWNER_EMAIL } from './auth.ts';
-import { cleanStr } from './http.ts';
+import type { VerifiedFirebaseUser } from './auth.js';
+import { OWNER_EMAIL } from './auth.js';
+import { cleanStr } from './http.js';
 
 export const ALLOWED_CLOUDINARY_FORMATS = 'gif,jpeg,jpg,png,webp';
 

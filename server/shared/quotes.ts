@@ -44,49 +44,137 @@ function toYahooSymbol(symbol: string): string | null {
 async function fetchYahooQuote(symbol: string): Promise<CachedQuote | null> {
   const yahooTicker = toYahooSymbol(symbol);
   if (!yahooTicker) return null;
-  try {
-    const resp = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-        yahooTicker
-      )}?interval=1m&range=1d`,
-      {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3800),
+  const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+  for (const host of hosts) {
+    try {
+      const resp = await fetch(
+        `https://${host}/v8/finance/chart/${encodeURIComponent(
+          yahooTicker
+        )}?interval=1m&range=1d`,
+        {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            Accept: 'application/json,text/plain,*/*',
+          },
+          signal: AbortSignal.timeout(3800),
+        }
+      );
+      if (!resp.ok) continue;
+      const json = (await resp.json()) as {
+        chart?: {
+          result?: Array<{
+            meta?: {
+              regularMarketPrice?: number;
+              chartPreviousClose?: number;
+              previousClose?: number;
+            };
+          }>;
+        };
+      };
+      const meta = json.chart?.result?.[0]?.meta;
+      const price = meta?.regularMarketPrice;
+      if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+        continue;
       }
-    );
+      const prev = meta?.chartPreviousClose ?? meta?.previousClose;
+      const changePct =
+        typeof prev === 'number' && prev > 0
+          ? ((price - prev) / prev) * 100
+          : undefined;
+      return {
+        symbol,
+        price,
+        previousClose: typeof prev === 'number' && prev > 0 ? prev : undefined,
+        changePct,
+        provider: yahooTicker === 'GC=F' ? 'COMEX Gold Feed' : 'Market Feed',
+        updatedAt: Date.now(),
+      };
+    } catch {
+      // Try next host / fallback
+    }
+  }
+  return null;
+}
+
+let openErCache: { rates: Record<string, number>; expiresAt: number } | null = null;
+
+async function fetchOpenErUsdRates(): Promise<Record<string, number> | null> {
+  const now = Date.now();
+  if (openErCache && openErCache.expiresAt > now) {
+    return openErCache.rates;
+  }
+  try {
+    const resp = await fetch('https://open.er-api.com/v6/latest/USD', {
+      signal: AbortSignal.timeout(3500),
+    });
     if (!resp.ok) return null;
     const json = (await resp.json()) as {
-      chart?: {
-        result?: Array<{
-          meta?: {
-            regularMarketPrice?: number;
-            chartPreviousClose?: number;
-            previousClose?: number;
-          };
-        }>;
-      };
+      result?: string;
+      rates?: Record<string, number>;
     };
-    const meta = json.chart?.result?.[0]?.meta;
-    const price = meta?.regularMarketPrice;
-    if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
-      return null;
-    }
-    const prev = meta?.chartPreviousClose ?? meta?.previousClose;
-    const changePct =
-      typeof prev === 'number' && prev > 0
-        ? ((price - prev) / prev) * 100
-        : undefined;
+    if (json.result !== 'success' || !json.rates) return null;
+    openErCache = { rates: json.rates, expiresAt: now + 60_000 };
+    return json.rates;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMetalFallbackQuote(symbol: string): Promise<CachedQuote | null> {
+  const compact = symbol.trim().toUpperCase().replace(/[^A-Z]/g, '');
+  const metal =
+    compact === 'XAUUSD' || compact === 'GOLD'
+      ? 'XAU'
+      : compact === 'XAGUSD' || compact === 'SILVER'
+      ? 'XAG'
+      : null;
+  if (!metal) return null;
+  try {
+    const resp = await fetch(`https://api.gold-api.com/price/${metal}`, {
+      signal: AbortSignal.timeout(3200),
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as { price?: number };
+    const price = Number(json.price);
+    if (!Number.isFinite(price) || price <= 0) return null;
     return {
       symbol,
       price,
-      previousClose: typeof prev === 'number' && prev > 0 ? prev : undefined,
-      changePct,
-      provider: yahooTicker === 'GC=F' ? 'COMEX Gold Feed' : 'Market Feed',
+      provider: metal === 'XAU' ? 'Spot Gold Feed' : 'Spot Silver Feed',
       updatedAt: Date.now(),
     };
   } catch {
     return null;
   }
+}
+
+async function fetchFxFallbackQuote(symbol: string): Promise<CachedQuote | null> {
+  const compact = symbol.trim().toUpperCase().replace(/[^A-Z]/g, '');
+  if (!/^[A-Z]{6}$/.test(compact)) return null;
+  const base = compact.slice(0, 3);
+  const quote = compact.slice(3, 6);
+  const rates = await fetchOpenErUsdRates();
+  if (!rates) return null;
+  const rBase = base === 'USD' ? 1 : rates[base];
+  const rQuote = quote === 'USD' ? 1 : rates[quote];
+  if (
+    typeof rBase !== 'number' ||
+    typeof rQuote !== 'number' ||
+    !Number.isFinite(rBase) ||
+    !Number.isFinite(rQuote) ||
+    rBase <= 0 ||
+    rQuote <= 0
+  ) {
+    return null;
+  }
+  const price = rQuote / rBase;
+  return {
+    symbol,
+    price,
+    provider: 'FX Spot Feed',
+    updatedAt: Date.now(),
+  };
 }
 
 async function fetchCoinbaseSpotQuote(symbol: string): Promise<CachedQuote | null> {
@@ -221,6 +309,10 @@ export async function getLiveQuotesPayload(rawSymbolsInput: string): Promise<{
       stillMissing.map(async (sym) => {
         const yahoo = await fetchYahooQuote(sym);
         if (yahoo) return yahoo;
+        const metal = await fetchMetalFallbackQuote(sym);
+        if (metal) return metal;
+        const fx = await fetchFxFallbackQuote(sym);
+        if (fx) return fx;
         const coinbase = await fetchCoinbaseSpotQuote(sym);
         if (coinbase) return coinbase;
         return null;

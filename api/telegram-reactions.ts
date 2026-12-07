@@ -1,9 +1,9 @@
-import { tryVerifyOwner } from '../server/shared/auth.ts';
+import { tryVerifyOwner } from '../server/shared/auth.js';
 import {
   jsonResponse,
   methodNotAllowedResponse,
-} from '../server/shared/http.ts';
-import { getTelegramReactionsPayload } from '../server/shared/telegram.ts';
+} from '../server/shared/http.js';
+import { getTelegramReactionsPayload } from '../server/shared/telegram.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

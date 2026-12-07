@@ -1,8 +1,8 @@
 import {
   jsonResponse,
   methodNotAllowedResponse,
-} from '../server/shared/http.ts';
-import { getLiveQuotesPayload } from '../server/shared/quotes.ts';
+} from '../server/shared/http.js';
+import { getLiveQuotesPayload } from '../server/shared/quotes.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {

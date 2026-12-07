@@ -4,8 +4,8 @@ import type {
   ScheduledCampaign,
   ScheduledCampaignMessage,
   SharedTrade,
-} from '../types/trading.ts';
-import { escapeTelegramHtml } from './telegramPreview.ts';
+} from '../types/trading.js';
+import { escapeTelegramHtml } from './telegramPreview.js';
 
 export const DAY_OF_WEEK_OPTIONS: Array<{ value: number; label: string; gasEnum: string }> = [
   { value: 0, label: 'Sunday', gasEnum: 'SUNDAY' },
