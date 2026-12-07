@@ -80,9 +80,19 @@ export function resolvePublicSiteUrl(options: {
   host?: string;
   protocol?: string;
 }): string {
-  const envOrigin = normalizeHttpOrigin(
-    process.env.APP_URL || process.env.URL || process.env.DEPLOY_PRIME_URL || ''
-  );
+  const rawVercelUrl =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '';
+  const vercelOrigin = rawVercelUrl
+    ? normalizeHttpOrigin(
+        /^https?:\/\//i.test(rawVercelUrl.trim())
+          ? rawVercelUrl.trim()
+          : `https://${rawVercelUrl.trim()}`
+      )
+    : '';
+  const envOrigin =
+    normalizeHttpOrigin(
+      process.env.APP_URL || process.env.URL || process.env.DEPLOY_PRIME_URL || ''
+    ) || vercelOrigin;
   if (envOrigin) return toPublicShareOrigin(envOrigin);
 
   const clientOrigin = normalizeHttpOrigin(cleanStr(options.bodySiteUrl, 300));
