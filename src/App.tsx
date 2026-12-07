@@ -4505,6 +4505,7 @@ export default function App() {
             bias: post.bias,
             headline: post.headline,
             body: post.body,
+            imageUrl: cleanImg,
             targetChannel: post.telegramTarget ?? 'FREE_ONLY',
           },
           {

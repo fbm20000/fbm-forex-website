@@ -934,6 +934,11 @@ export async function dispatchOwnerAlerts(options: {
         ],
       };
     }
+
+    const imageUrl = cleanStr(body.imageUrl, 500);
+    if (isValidPublicHttpsUrl(imageUrl)) {
+      tradePhotoSource = { kind: 'remote', url: imageUrl };
+    }
   } else if (alertType === 'LIVE_CHAT') {
     const title = cleanStr(body.title, 100);
     const topic = cleanStr(body.topic, 300);
