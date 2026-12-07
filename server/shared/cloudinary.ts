@@ -68,8 +68,8 @@ export function signCloudinaryUpload(
       : 'fbm-forex/desk-posts';
 
   const timestamp = Math.floor(Date.now() / 1000);
-  // Cloudinary requires signed parameters sorted alphabetically
-  const paramsToSign = `allowed_formats=${ALLOWED_CLOUDINARY_FORMATS}&folder=${folder}&timestamp=${timestamp}${creds.apiSecret}`;
+  // Cloudinary requires signed parameters sorted alphabetically (folder, timestamp)
+  const paramsToSign = `folder=${folder}&timestamp=${timestamp}${creds.apiSecret}`;
   const signature = crypto
     .createHash('sha1')
     .update(paramsToSign)
