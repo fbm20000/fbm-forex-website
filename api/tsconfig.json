@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "types": ["node"],
     "lib": ["ES2022"],
+    "strictNullChecks": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "moduleDetection": "force",
