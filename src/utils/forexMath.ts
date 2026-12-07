@@ -227,19 +227,22 @@ export function calculateTradePipsSummary(
     stopPips && stopPips > 0 && tp2Pips ? tp2Pips / stopPips : null;
 
   const upper = symbol.toUpperCase();
-  let suggestedProfitAlertPips =
-    upper.includes('BTC') || upper.includes('ETH')
-      ? 300
-      : upper.includes('NAS') || upper.includes('US30')
-      ? 30
-      : 20;
+  const isCrypto = upper.includes('BTC') || upper.includes('ETH');
+  const baseDefaultProfitPips = isCrypto ? 300 : 30;
+  let suggestedProfitAlertPips = baseDefaultProfitPips;
 
   if (tp1Pips && tp1Pips > 0) {
-    const half = tp1Pips * 0.5;
-    suggestedProfitAlertPips =
-      upper.includes('BTC') || upper.includes('ETH')
-        ? Math.max(50, Math.round(half / 50) * 50)
-        : Math.max(5, Math.round(half / 5) * 5);
+    if (isCrypto && tp1Pips < 400) {
+      suggestedProfitAlertPips = Math.max(
+        50,
+        Math.round((tp1Pips * 0.5) / 50) * 50
+      );
+    } else if (!isCrypto && tp1Pips < 40) {
+      suggestedProfitAlertPips = Math.max(
+        5,
+        Math.round((tp1Pips * 0.5) / 5) * 5
+      );
+    }
   }
 
   return {
@@ -383,14 +386,17 @@ export function calculateLiveTradeMetrics(
 
   const spec = getSymbolPipSpec(trade.symbol);
   const isBuy = trade.side === 'BUY';
+  const roundPips = (v: number) => Math.round(v * 1e4) / 1e4;
   const rawDiff = isBuy ? livePrice - entry : entry - livePrice;
-  const floatingPips = rawDiff * spec.pipMultiplier;
-  const distanceToEntryPips = Math.abs(livePrice - entry) * spec.pipMultiplier;
+  const floatingPips = roundPips(rawDiff * spec.pipMultiplier);
+  const distanceToEntryPips = roundPips(
+    Math.abs(livePrice - entry) * spec.pipMultiplier
+  );
   const distanceToTp1Pips = Number.isFinite(tp1)
-    ? (isBuy ? tp1 - livePrice : livePrice - tp1) * spec.pipMultiplier
+    ? roundPips((isBuy ? tp1 - livePrice : livePrice - tp1) * spec.pipMultiplier)
     : null;
   const distanceToTp2Pips = Number.isFinite(tp2)
-    ? (isBuy ? tp2 - livePrice : livePrice - tp2) * spec.pipMultiplier
+    ? roundPips((isBuy ? tp2 - livePrice : livePrice - tp2) * spec.pipMultiplier)
     : null;
 
   const isLimitPending =
@@ -413,18 +419,16 @@ export function calculateLiveTradeMetrics(
   const tp2Hit = Number.isFinite(tp2) && (isBuy ? livePrice >= tp2 : livePrice <= tp2);
   const tp1Hit = Number.isFinite(tp1) && (isBuy ? livePrice >= tp1 : livePrice <= tp1);
 
-  if (slHit) {
+  if (trade.orderType === 'LIMIT' && trade.status === 'ACTIVE') {
+    if (isBuy ? livePrice <= entry : livePrice >= entry) {
+      trigger = slHit ? 'SL_HIT' : 'LIMIT_FILLED';
+    }
+  } else if (slHit) {
     trigger = 'SL_HIT';
   } else if (tp2Hit) {
     trigger = 'TP2_HIT';
   } else if (tp1Hit && trade.status !== 'TP1_HIT') {
     trigger = 'TP1_HIT';
-  } else if (
-    trade.orderType === 'LIMIT' &&
-    trade.status === 'ACTIVE' &&
-    (isBuy ? livePrice <= entry : livePrice >= entry)
-  ) {
-    trigger = 'LIMIT_FILLED';
   } else if (!isLimitPending && floatingPips > 0) {
     const canCheckNearTp2 =
       Boolean(trade.autoNearTp2Enabled) &&

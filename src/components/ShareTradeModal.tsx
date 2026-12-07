@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -89,13 +89,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
   const [dispatchAlerts, setDispatchAlerts] = useState(true);
   const [targetChannel, setTargetChannel] =
     useState<TelegramTargetChannel>('AUTO');
-  const [autoTriggerAlerts, setAutoTriggerAlerts] = useState(false);
-  const [autoProfitAlertEnabled, setAutoProfitAlertEnabled] = useState(false);
-  const [autoProfitPipsInput, setAutoProfitPipsInput] = useState('20');
+  const [autoTriggerAlerts, setAutoTriggerAlerts] = useState(true);
+  const [autoProfitAlertEnabled, setAutoProfitAlertEnabled] = useState(true);
+  const [autoProfitPipsInput, setAutoProfitPipsInput] = useState('30');
+  const [profitPipsTouched, setProfitPipsTouched] = useState(false);
   const [autoProfitMoveSlBe, setAutoProfitMoveSlBe] = useState(false);
-  const [autoNearTp1Enabled, setAutoNearTp1Enabled] = useState(false);
-  const [autoNearTp2Enabled, setAutoNearTp2Enabled] = useState(false);
-  const [autoNearTpBufferInput, setAutoNearTpBufferInput] = useState('5');
+  const [autoNearTp1Enabled, setAutoNearTp1Enabled] = useState(true);
+  const [autoNearTp2Enabled, setAutoNearTp2Enabled] = useState(true);
+  const [autoNearTpBufferInput, setAutoNearTpBufferInput] = useState('8');
+  const [nearBufferTouched, setNearBufferTouched] = useState(false);
   const [includeLinks, setIncludeLinks] = useState(false);
   const [showPositionCalculator, setShowPositionCalculator] = useState(false);
   const [accountBalanceInput, setAccountBalanceInput] = useState('10000');
@@ -127,6 +129,18 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
       ),
     [previewSymbol, side, entryPrice, stopLoss, tp1, tp2]
   );
+
+  useEffect(() => {
+    if (!profitPipsTouched) {
+      setAutoProfitPipsInput(String(pipsSummary.suggestedProfitAlertPips));
+    }
+  }, [pipsSummary.suggestedProfitAlertPips, profitPipsTouched]);
+
+  useEffect(() => {
+    if (!nearBufferTouched) {
+      setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips));
+    }
+  }, [pipsSummary.suggestedNearTpBufferPips, nearBufferTouched]);
 
   const parsedProfitPips = parseFloat(autoProfitPipsInput);
   const parsedNearBufferPips = parseFloat(autoNearTpBufferInput);
@@ -386,11 +400,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
       setSnapshotUrl('');
       setIsVip(false);
       setTargetChannel('AUTO');
-      setAutoTriggerAlerts(false);
-      setAutoProfitAlertEnabled(false);
+      setAutoTriggerAlerts(true);
+      setAutoProfitAlertEnabled(true);
+      setAutoProfitPipsInput('30');
+      setProfitPipsTouched(false);
       setAutoProfitMoveSlBe(false);
-      setAutoNearTp1Enabled(false);
-      setAutoNearTp2Enabled(false);
+      setAutoNearTp1Enabled(true);
+      setAutoNearTp2Enabled(true);
+      setAutoNearTpBufferInput('8');
+      setNearBufferTouched(false);
       setIncludeLinks(false);
       setShowTelegramPreview(false);
       onClose();
@@ -902,13 +920,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
           {/* Live Auto-Alerts & Pip Milestones */}
           <div className="p-3 border border-[#1E2532] bg-[#10151F] rounded-md space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                 <Zap className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
                 Live Auto-Alerts &amp; Pip Milestones
               </span>
               <span className="text-[10px] text-[#6E7B8F]">
-                Dispatches while Owner tab is open
+                {orderType === 'LIMIT'
+                  ? 'Limit Order: Alerts when active, then targets'
+                  : 'Market Execution: Tracks live price automatically'}
               </span>
             </div>
 
@@ -920,7 +940,16 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 className="mt-0.5 accent-[#F59E0B]"
               />
               <span className="text-xs text-[#C5D0DF]">
-                Auto-Trigger on <strong className="text-white">TP1 / TP2 / SL / Limit Hit</strong>
+                {orderType === 'LIMIT' ? (
+                  <>
+                    Auto-Alert when <strong className="text-white">Limit Order is Active</strong>, plus{' '}
+                    <strong className="text-white">TP1 / TP2 / SL</strong>
+                  </>
+                ) : (
+                  <>
+                    Auto-Alert on <strong className="text-white">TP1 Hit / TP2 Hit / SL Hit</strong>
+                  </>
+                )}
               </span>
             </label>
 
@@ -935,6 +964,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       const next = e.target.checked;
                       setAutoProfitAlertEnabled(next);
                       if (next && (!autoProfitPipsInput || Number(autoProfitPipsInput) <= 0)) {
+                        setProfitPipsTouched(false);
                         setAutoProfitPipsInput(String(pipsSummary.suggestedProfitAlertPips));
                       }
                     }}
@@ -951,7 +981,10 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     min={1}
                     step={1}
                     value={autoProfitPipsInput}
-                    onChange={(e) => setAutoProfitPipsInput(e.target.value)}
+                    onChange={(e) => {
+                      setProfitPipsTouched(true);
+                      setAutoProfitPipsInput(e.target.value);
+                    }}
                     aria-label="Running in profit pip milestone"
                     className="w-16 bg-[#131924] border border-[#243044] rounded px-2 py-1 text-xs font-mono tabular-nums text-white outline-none"
                   />
@@ -960,9 +993,10 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setAutoProfitPipsInput(String(pipsSummary.suggestedProfitAlertPips))
-                    }
+                    onClick={() => {
+                      setProfitPipsTouched(false);
+                      setAutoProfitPipsInput(String(pipsSummary.suggestedProfitAlertPips));
+                    }}
                     className="px-2 py-1 text-[10px] font-mono bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#34D399] rounded cursor-pointer whitespace-nowrap"
                   >
                     Auto ({pipsSummary.suggestedProfitAlertPips}
@@ -1003,13 +1037,14 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                         const next = e.target.checked;
                         setAutoNearTp1Enabled(next);
                         if (next && (!autoNearTpBufferInput || Number(autoNearTpBufferInput) <= 0)) {
+                          setNearBufferTouched(false);
                           setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips));
                         }
                       }}
                       className="accent-[#F59E0B]"
                     />
                     <span className="text-xs text-[#C5D0DF]">
-                      Alert close to <strong className="text-white">TP1</strong>
+                      Few pips to <strong className="text-white">TP1</strong>
                     </span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -1020,13 +1055,14 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                         const next = e.target.checked;
                         setAutoNearTp2Enabled(next);
                         if (next && (!autoNearTpBufferInput || Number(autoNearTpBufferInput) <= 0)) {
+                          setNearBufferTouched(false);
                           setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips));
                         }
                       }}
                       className="accent-[#F59E0B]"
                     />
                     <span className="text-xs text-[#C5D0DF]">
-                      Alert close to <strong className="text-white">TP2</strong>
+                      Few pips to <strong className="text-white">TP2</strong>
                     </span>
                   </label>
                 </div>
@@ -1038,7 +1074,10 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     min={1}
                     step={0.5}
                     value={autoNearTpBufferInput}
-                    onChange={(e) => setAutoNearTpBufferInput(e.target.value)}
+                    onChange={(e) => {
+                      setNearBufferTouched(true);
+                      setAutoNearTpBufferInput(e.target.value);
+                    }}
                     aria-label="Near TP pip buffer"
                     className="w-14 bg-[#131924] border border-[#243044] rounded px-2 py-1 text-xs font-mono tabular-nums text-white outline-none"
                   />
@@ -1047,9 +1086,10 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips))
-                    }
+                    onClick={() => {
+                      setNearBufferTouched(false);
+                      setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips));
+                    }}
                     className="px-2 py-1 text-[10px] font-mono bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#F59E0B] rounded cursor-pointer whitespace-nowrap"
                   >
                     Auto ({pipsSummary.suggestedNearTpBufferPips}

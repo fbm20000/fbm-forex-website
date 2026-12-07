@@ -110,6 +110,7 @@ import {
 } from './types/trading';
 import {
   calculateLiveTradeMetrics,
+  calculateTradePipsSummary,
   CloudinaryUploadPurpose,
   getDefaultSignalImage,
   isDefaultSignalImageUrl,
@@ -2279,6 +2280,7 @@ export default function App() {
       formattedMessage: string | null;
       telegramStatus: AlertDispatch['telegramStatus'];
       vipTelegramStatus?: AlertDispatch['telegramStatus'];
+      telegramEdited?: boolean;
       emailStatus: AlertDispatch['emailStatus'];
       telegramError?: string;
       vipTelegramError?: string;
@@ -2316,6 +2318,7 @@ export default function App() {
           emailError?: string;
           recipientCount?: number;
           telegramMessageRefs?: string[];
+          telegramEdited?: boolean;
           error?: string;
         } = {};
         if (rawText.trim()) {
@@ -2410,11 +2413,23 @@ export default function App() {
         });
 
         if (telegramStatus === 'sent' && vipTelegramStatus === 'sent') {
-          showToast(`Sent to VIP & Free Telegram: ${safeHeadline}`);
+          showToast(
+            data.telegramEdited
+              ? `Updated existing VIP & Free Telegram post: ${safeHeadline}`
+              : `Sent to VIP & Free Telegram: ${safeHeadline}`
+          );
         } else if (vipTelegramStatus === 'sent') {
-          showToast(`Sent to VIP Telegram: ${safeHeadline}`);
+          showToast(
+            data.telegramEdited
+              ? `Updated existing VIP Telegram post: ${safeHeadline}`
+              : `Sent to VIP Telegram: ${safeHeadline}`
+          );
         } else if (telegramStatus === 'sent') {
-          showToast(`Telegram alert sent: ${safeHeadline}`);
+          showToast(
+            data.telegramEdited
+              ? `Updated existing Telegram post: ${safeHeadline}`
+              : `Telegram alert sent: ${safeHeadline}`
+          );
         } else if (data.vipTelegramError || data.telegramError) {
           showToast(`Telegram error: ${data.vipTelegramError || data.telegramError}`);
         } else if (!options?.silentWhenUnconfigured) {
@@ -2427,6 +2442,7 @@ export default function App() {
           formattedMessage: data.formattedMessage ?? null,
           telegramStatus,
           vipTelegramStatus,
+          telegramEdited: data.telegramEdited,
           emailStatus,
           telegramError: data.telegramError,
           vipTelegramError: data.vipTelegramError,
@@ -2456,7 +2472,11 @@ export default function App() {
       includeLinks = false,
       movedToBreakeven = false,
       targetChannel?: TelegramTargetChannel,
-      extra?: { floatingPips?: number; nearTpRemainingPips?: number }
+      extra?: {
+        floatingPips?: number;
+        nearTpRemainingPips?: number;
+        editExistingMessage?: boolean;
+      }
     ) => {
       const effectiveTarget: TelegramTargetChannel =
         targetChannel ?? trade.telegramTarget ?? 'AUTO';
@@ -2493,6 +2513,12 @@ export default function App() {
           ...(extra?.nearTpRemainingPips !== undefined
             ? { nearTpRemainingPips: extra.nearTpRemainingPips }
             : {}),
+          ...(extra?.editExistingMessage && trade.telegramMessageRefs?.length
+            ? {
+                editExistingMessage: true,
+                existingMessageRefs: trade.telegramMessageRefs,
+              }
+            : {}),
         },
         {
           tradeId: trade.id,
@@ -2519,7 +2545,11 @@ export default function App() {
       includeLinks = false,
       movedToBreakeven = false,
       targetChannel?: TelegramTargetChannel,
-      extra?: { floatingPips?: number; nearTpRemainingPips?: number }
+      extra?: {
+        floatingPips?: number;
+        nearTpRemainingPips?: number;
+        editExistingMessage?: boolean;
+      }
     ): Promise<string | null> => {
       const res = await dispatchTradeAlertResult(
         trade,
@@ -3291,6 +3321,8 @@ export default function App() {
       autoNearTpBufferPips?: number;
       notifyTelegram?: boolean;
       includeLinks?: boolean;
+      resetToActive?: boolean;
+      editExistingTelegram?: boolean;
     }
   ) => {
     if (!isAdmin) return;
@@ -3355,6 +3387,15 @@ export default function App() {
           : trade.autoNearTpBufferPips ?? deleteField(),
     };
 
+    const nextStatus: TradeStatus = updates.resetToActive ? 'ACTIVE' : trade.status;
+    const statusResetFields = updates.resetToActive
+      ? {
+          status: 'ACTIVE' as TradeStatus,
+          resultPips: deleteField(),
+          partialPips: deleteField(),
+        }
+      : {};
+
     try {
       const batch = writeBatch(db);
       if (updates.isVip) {
@@ -3386,7 +3427,7 @@ export default function App() {
             tradeId: trade.id,
             authorId: firebaseUser?.uid ?? trade.authorId,
             kind: 'LEVELS_EDITED' as TradeTimelineKind,
-            status: trade.status,
+            status: nextStatus,
             note: editNote,
             ...(updates.outcomeImageUrl
               ? { imageUrl: updates.outcomeImageUrl.slice(0, 500) }
@@ -3407,6 +3448,7 @@ export default function App() {
           outcomeImageUrl: deleteField(),
           isVip: true,
           timelineCount: nextCount,
+          ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
         });
@@ -3441,6 +3483,7 @@ export default function App() {
             : deleteField(),
           isVip: false,
           timelineCount: nextCount,
+          ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
         });
@@ -3449,7 +3492,7 @@ export default function App() {
           tradeId: trade.id,
           authorId: firebaseUser?.uid ?? trade.authorId,
           kind: 'LEVELS_EDITED',
-          status: trade.status,
+          status: nextStatus,
           note: editNote,
           ...(updates.outcomeImageUrl
             ? { imageUrl: updates.outcomeImageUrl.slice(0, 500) }
@@ -3461,15 +3504,23 @@ export default function App() {
         }
       }
       await batch.commit();
-      if (trade.status !== 'CLOSED_WIN' && trade.status !== 'CLOSED_LOSS') {
+      if (updates.resetToActive || (nextStatus !== 'CLOSED_WIN' && nextStatus !== 'CLOSED_LOSS')) {
         clearTradeAutoTriggerLocks(trade.id);
       }
-      showToast(`Updated ${trade.symbol} levels & charts`);
+      showToast(
+        updates.resetToActive
+          ? `Updated ${trade.symbol} & reset status to Active`
+          : `Updated ${trade.symbol} levels & charts`
+      );
 
       if (updates.notifyTelegram !== false) {
         await handleBroadcastTradeAlert(
           {
             ...trade,
+            status: nextStatus,
+            ...(updates.resetToActive
+              ? { resultPips: undefined, partialPips: undefined }
+              : {}),
             orderType: updates.orderType,
             setupType: updates.setupType,
             entryPrice: updates.entryPrice,
@@ -3486,7 +3537,11 @@ export default function App() {
           true,
           Boolean(updates.includeLinks),
           false,
-          nextTarget
+          nextTarget,
+          {
+            editExistingMessage:
+              updates.editExistingTelegram ?? Boolean(trade.telegramMessageRefs?.length),
+          }
         );
       }
     } catch (err) {
@@ -3662,6 +3717,8 @@ export default function App() {
       showToast(
         isLimitFillTransition
           ? `${trade.symbol} Limit order filled — now active`
+          : status === 'ACTIVE'
+          ? `Reset ${trade.symbol} to Active — waiting for live price`
           : status === 'IN_PROFIT'
           ? 'Updated running position in profit'
           : 'Updated trade outcome'
@@ -3709,18 +3766,57 @@ export default function App() {
     if (!isAdmin || !firebaseUser) return;
     const path = `sharedTrades/${trade.id}`;
     const nextVal = !trade.autoTriggerAlerts;
+    const hasLevels =
+      trade.entryPrice !== 'VIP_LOCKED' && trade.stopLoss !== 'VIP_LOCKED';
+    const pips = calculateTradePipsSummary(
+      trade.symbol,
+      trade.side,
+      hasLevels ? trade.entryPrice : '',
+      hasLevels ? trade.stopLoss : '',
+      hasLevels ? trade.tp1 : undefined,
+      hasLevels ? trade.tp2 : undefined
+    );
+    const updateFields: Record<string, unknown> = {
+      autoTriggerAlerts: nextVal,
+      updatedAt: serverTimestamp(),
+    };
+    if (nextVal) {
+      if (
+        !trade.autoProfitAlertEnabled &&
+        !trade.autoNearTp1Enabled &&
+        !trade.autoNearTp2Enabled
+      ) {
+        updateFields.autoProfitAlertEnabled = true;
+        updateFields.autoProfitPips =
+          typeof trade.autoProfitPips === 'number' && trade.autoProfitPips > 0
+            ? trade.autoProfitPips
+            : pips.suggestedProfitAlertPips;
+        updateFields.autoNearTp1Enabled = Boolean(trade.tp1);
+        updateFields.autoNearTp2Enabled = Boolean(trade.tp2);
+        updateFields.autoNearTpBufferPips =
+          typeof trade.autoNearTpBufferPips === 'number' &&
+          trade.autoNearTpBufferPips > 0
+            ? trade.autoNearTpBufferPips
+            : pips.suggestedNearTpBufferPips;
+      }
+    } else {
+      updateFields.autoProfitAlertEnabled = false;
+      updateFields.autoNearTp1Enabled = false;
+      updateFields.autoNearTp2Enabled = false;
+    }
     try {
-      await updateDoc(doc(db, 'sharedTrades', trade.id), {
-        autoTriggerAlerts: nextVal,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'sharedTrades', trade.id), updateFields);
       if (nextVal) {
         clearTradeAutoTriggerLocks(trade.id);
       }
       showToast(
         nextVal
-          ? `Auto-trigger Telegram alerts enabled for ${trade.symbol}`
-          : `Auto-trigger Telegram alerts paused for ${trade.symbol}`
+          ? `Live auto-alerts enabled for ${trade.symbol} (TP1/TP2/SL/Limit & +${
+              (updateFields.autoProfitPips as number | undefined) ??
+              trade.autoProfitPips ??
+              pips.suggestedProfitAlertPips
+            }p profit)`
+          : `Live auto-alerts paused for ${trade.symbol}`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
@@ -4326,6 +4422,24 @@ export default function App() {
     ).slice(0, 500);
     const cleanNotes = draft.notes.slice(0, 1000);
 
+    const draftPips = calculateTradePipsSummary(
+      draft.symbol,
+      draft.side,
+      draft.entryPrice,
+      draft.stopLoss,
+      cleanTp1,
+      cleanTp2
+    );
+    const draftAutoFlags = {
+      autoTriggerAlerts: true,
+      autoProfitAlertEnabled: true,
+      autoProfitPips: draftPips.suggestedProfitAlertPips,
+      autoProfitMoveSlBe: false,
+      autoNearTp1Enabled: Boolean(cleanTp1),
+      autoNearTp2Enabled: Boolean(cleanTp2),
+      autoNearTpBufferPips: draftPips.suggestedNearTpBufferPips,
+    };
+
     try {
       const batch = writeBatch(db);
       if (isVip) {
@@ -4347,6 +4461,7 @@ export default function App() {
           notes: VIP_MASKED_NOTES,
           isVip: true,
           telegramTarget: resolvedTarget,
+          ...draftAutoFlags,
           likesCount: 0,
           copiedCount: 0,
           timelineCount: 1,
@@ -4402,6 +4517,7 @@ export default function App() {
             : {}),
           isVip: false,
           telegramTarget: resolvedTarget,
+          ...draftAutoFlags,
           likesCount: 0,
           copiedCount: 0,
           timelineCount: 1,

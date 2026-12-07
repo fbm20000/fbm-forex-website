@@ -27,6 +27,7 @@ export interface TradeAlertFormatInput {
   nearTpRemainingPips?: number;
   movedToBreakeven?: boolean;
   includeLinks?: boolean;
+  editedInPlace?: boolean;
   tradesUrl?: string;
   liveChatUrl?: string;
 }
@@ -129,10 +130,11 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
     htmlText = htmlSections.join('\n\n');
     plainText = plainSections.join('\n\n');
   } else if (
-    input.status === 'IN_PROFIT' ||
-    input.status === 'TP1_HIT' ||
-    input.status === 'CLOSED_WIN' ||
-    input.status === 'CLOSED_LOSS'
+    input.eventKind !== 'TRADE_UPDATE' &&
+    (input.status === 'IN_PROFIT' ||
+      input.status === 'TP1_HIT' ||
+      input.status === 'CLOSED_WIN' ||
+      input.status === 'CLOSED_LOSS')
   ) {
     const vipPrefix = input.isVip ? '[VIP] ' : '';
     const vipTag = input.isVip ? 'VIP ' : '';
@@ -215,17 +217,44 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
     let statusSentencePlain = `A new ${sideLabel} setup on ${input.symbol} (${input.timeframe}) is now active.`;
     let statusSentenceHtml = `A new ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> setup on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is now live on the desk.`;
 
-    if (input.status === 'ACTIVE') {
-      if (input.eventKind === 'LIMIT_FILLED') {
-        badge = '🎯';
-        statusTitle = 'LIMIT ORDER FILLED';
-        statusSentencePlain = `Our ${sideLabel} order on ${input.symbol} (${input.timeframe}) reached the entry zone and is now active.`;
-        statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> order on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) reached the entry zone and is now active.`;
-      } else if (input.eventKind === 'TRADE_UPDATE') {
+    if (input.eventKind === 'TRADE_UPDATE') {
+      if (input.editedInPlace) {
+        badge = '📊';
+        statusTitle = 'TRADE SETUP (UPDATED)';
+        statusSentencePlain = `Our ${sideLabel} setup on ${input.symbol} (${input.timeframe}) has been updated. Current levels below:`;
+        statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(
+          sideLabel
+        )}</b> setup on <b>${escapeTelegramHtml(
+          input.symbol
+        )}</b> (${escapeTelegramHtml(
+          input.timeframe
+        )}) has been updated. Current levels below:`;
+      } else {
         badge = '🔄';
         statusTitle = 'TRADE LEVELS UPDATED';
-        statusSentencePlain = `The levels for our active ${sideLabel} trade on ${input.symbol} (${input.timeframe}) have been updated. Please review the latest prices below.`;
-        statusSentenceHtml = `The levels for our active ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> trade on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) have been updated. Please review the latest prices below.`;
+        statusSentencePlain = `The setup levels for our ${sideLabel} trade on ${input.symbol} (${input.timeframe}) have been updated. Please review the latest prices below.`;
+        statusSentenceHtml = `The setup levels for our ${directionEmoji} <b>${escapeTelegramHtml(
+          sideLabel
+        )}</b> trade on <b>${escapeTelegramHtml(
+          input.symbol
+        )}</b> (${escapeTelegramHtml(
+          input.timeframe
+        )}) have been updated. Please review the latest prices below.`;
+      }
+    } else if (input.status === 'ACTIVE') {
+      if (input.eventKind === 'LIMIT_FILLED') {
+        badge = '🎯';
+        statusTitle = 'LIMIT ORDER ACTIVE';
+        statusSentencePlain = `Our ${input.side} Limit order on ${input.symbol} (${input.timeframe}) reached entry (${input.entryPrice}) and the trade is now active.`;
+        statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(
+          input.side
+        )} Limit</b> order on <b>${escapeTelegramHtml(
+          input.symbol
+        )}</b> (${escapeTelegramHtml(
+          input.timeframe
+        )}) reached entry (<code>${escapeTelegramHtml(
+          input.entryPrice
+        )}</code>) and the trade is now active.`;
       } else if (input.eventKind === 'OUTCOME_UPDATE') {
         badge = '🔔';
         statusTitle = 'TRADE REOPENED';
@@ -242,9 +271,10 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
     }
 
     const hasRisk = Boolean(riskPct && riskPct.toLowerCase() !== 'off');
-    const pipsStr = hasResult
-      ? `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)} pips`
-      : '';
+    const pipsStr =
+      input.eventKind !== 'TRADE_UPDATE' && hasResult
+        ? `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)} pips`
+        : '';
     const entryLabel = input.orderType === 'LIMIT' ? 'Limit Entry' : 'Entry Price';
     const vipPrefix = input.isVip ? '[VIP] ' : '';
     const vipHeaderTag = input.isVip ? 'VIP ' : '';

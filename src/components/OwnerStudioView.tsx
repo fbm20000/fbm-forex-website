@@ -154,6 +154,8 @@ interface OwnerStudioViewProps {
       autoNearTpBufferPips?: number;
       notifyTelegram?: boolean;
       includeLinks?: boolean;
+      resetToActive?: boolean;
+      editExistingTelegram?: boolean;
     }
   ) => Promise<void>;
   onUpdateTradeStatus: (
@@ -168,6 +170,7 @@ interface OwnerStudioViewProps {
       outcomeImageUrl?: string | null;
       partialPips?: number;
       orderType?: OrderType;
+      preserveTriggerLocks?: boolean;
     }
   ) => Promise<unknown>;
   onDeleteTrade: (trade: SharedTrade) => Promise<void>;
@@ -540,13 +543,15 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     telegramTarget: 'AUTO' as TelegramTargetChannel,
     autoTriggerAlerts: false,
     autoProfitAlertEnabled: false,
-    autoProfitPips: '20',
+    autoProfitPips: '30',
     autoProfitMoveSlBe: false,
     autoNearTp1Enabled: false,
     autoNearTp2Enabled: false,
-    autoNearTpBufferPips: '5',
+    autoNearTpBufferPips: '8',
     notifyTelegram: true,
     includeLinks: false,
+    editExistingTelegram: true,
+    resetToActive: false,
   });
   const [tradeUploadBusy, setTradeUploadBusy] = useState<'before' | 'after' | null>(
     null
@@ -760,7 +765,16 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       const q =
         liveQuotes[trade.symbol.trim().toUpperCase()] ?? liveQuotes[trade.symbol];
       const metrics = calculateLiveTradeMetrics(trade, q?.price);
-      if (metrics?.trigger && !dismissedTriggers[`${trade.id}:${metrics.trigger}`]) {
+      if (!metrics?.trigger) return;
+      const trigKey = `${trade.id}:${metrics.trigger}`;
+      let alreadyTriggered = false;
+      try {
+        alreadyTriggered =
+          window.localStorage.getItem(`fbm_trig_${trade.id}_${metrics.trigger}`) === '1';
+      } catch {
+        alreadyTriggered = false;
+      }
+      if (!dismissedTriggers[trigKey] && !alreadyTriggered) {
         alerts.push({ trade, metrics });
       }
     });
@@ -771,50 +785,71 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     trade: SharedTrade,
     metrics: LiveTradeMetrics
   ) => {
+    const trigger = metrics.trigger;
     setDismissedTriggers((prev) => ({
       ...prev,
-      [`${trade.id}:${metrics.trigger}`]: 'true',
+      [`${trade.id}:${trigger}`]: 'true',
     }));
+    if (trigger) {
+      try {
+        window.localStorage.setItem(`fbm_trig_${trade.id}_${trigger}`, '1');
+      } catch {
+        // Ignore storage error
+      }
+    }
 
     let targetStatus: TradeStatus = 'IN_PROFIT';
     let pipsVal: number | undefined = undefined;
+    let partialVal: number | undefined = undefined;
     let note = '';
     let moveBe = false;
 
-    if (metrics.trigger === 'SL_HIT') {
+    if (trigger === 'SL_HIT') {
       targetStatus = 'CLOSED_LOSS';
-      pipsVal = -Math.abs(metrics.floatingPips);
+      pipsVal = -Math.abs(Number(metrics.floatingPips.toFixed(1)));
       note = `Stop Loss level reached near ${metrics.formattedPrice}. (Catch-up sync)`;
-    } else if (metrics.trigger === 'TP2_HIT') {
+    } else if (trigger === 'TP2_HIT') {
       targetStatus = 'CLOSED_WIN';
-      pipsVal = Math.max(0, metrics.floatingPips);
+      const totalPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
+      const banked =
+        typeof trade.partialPips === 'number' && Number.isFinite(trade.partialPips)
+          ? Math.abs(trade.partialPips)
+          : undefined;
+      partialVal = banked;
+      pipsVal =
+        banked !== undefined
+          ? Math.max(0, Number((totalPips - banked).toFixed(1)))
+          : totalPips;
       note = `TP2 target zone reached near ${metrics.formattedPrice}. (Catch-up sync)`;
-    } else if (metrics.trigger === 'TP1_HIT') {
+    } else if (trigger === 'TP1_HIT') {
       targetStatus = 'TP1_HIT';
-      pipsVal = Math.max(0, metrics.floatingPips);
+      partialVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
       moveBe = true;
-      note = `TP1 target zone reached near ${metrics.formattedPrice}. Securing partial profits and moving SL to breakeven (catch-up sync).`;
-    } else if (metrics.trigger === 'PROFIT_TARGET') {
+      note = `TP1 target zone reached near ${metrics.formattedPrice}. Securing partial profits and moving SL to breakeven.`;
+    } else if (trigger === 'PROFIT_TARGET') {
       targetStatus = 'IN_PROFIT';
-      pipsVal = Math.max(0, metrics.floatingPips);
+      pipsVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
       moveBe = Boolean(trade.autoProfitMoveSlBe);
       note = `Trade running +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} in profit near ${metrics.formattedPrice}.`;
-    } else if (metrics.trigger === 'NEAR_TP1' || metrics.trigger === 'NEAR_TP2') {
+    } else if (trigger === 'NEAR_TP1' || trigger === 'NEAR_TP2') {
       targetStatus = 'IN_PROFIT';
-      pipsVal = Math.max(0, metrics.floatingPips);
+      pipsVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
       note = `Price approaching target near ${metrics.formattedPrice} (+${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} floating).`;
-    } else if (metrics.trigger === 'LIMIT_FILLED') {
+    } else if (trigger === 'LIMIT_FILLED') {
       targetStatus = 'ACTIVE';
       pipsVal = undefined;
-      note = `Limit entry zone reached near ${metrics.formattedPrice}. Position active.`;
+      note = `Limit entry zone reached near ${metrics.formattedPrice}. Position is now active.`;
     }
 
     try {
       await onUpdateTradeStatus(trade, targetStatus, pipsVal, true, {
+        ...(partialVal !== undefined ? { partialPips: partialVal } : {}),
         notes: note,
         moveSlToBreakeven: moveBe,
         includeLinks: true,
-        ...(metrics.trigger === 'LIMIT_FILLED' ? { orderType: 'MARKET' as const } : {}),
+        ...(trigger === 'LIMIT_FILLED'
+          ? { orderType: 'MARKET' as const, preserveTriggerLocks: true }
+          : {}),
       });
     } catch (err) {
       console.error('Quick update error:', err);
@@ -959,7 +994,16 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       autoProfitPips:
         typeof trade.autoProfitPips === 'number' && trade.autoProfitPips > 0
           ? String(trade.autoProfitPips)
-          : '20',
+          : String(
+              calculateTradePipsSummary(
+                trade.symbol,
+                trade.side,
+                trade.entryPrice,
+                trade.stopLoss,
+                trade.tp1,
+                trade.tp2
+              ).suggestedProfitAlertPips
+            ),
       autoProfitMoveSlBe: Boolean(trade.autoProfitMoveSlBe),
       autoNearTp1Enabled: Boolean(trade.autoNearTp1Enabled),
       autoNearTp2Enabled: Boolean(trade.autoNearTp2Enabled),
@@ -967,9 +1011,20 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         typeof trade.autoNearTpBufferPips === 'number' &&
         trade.autoNearTpBufferPips > 0
           ? String(trade.autoNearTpBufferPips)
-          : '5',
+          : String(
+              calculateTradePipsSummary(
+                trade.symbol,
+                trade.side,
+                trade.entryPrice,
+                trade.stopLoss,
+                trade.tp1,
+                trade.tp2
+              ).suggestedNearTpBufferPips
+            ),
       notifyTelegram: true,
       includeLinks: false,
+      editExistingTelegram: Boolean(trade.telegramMessageRefs?.length),
+      resetToActive: false,
     });
   };
 
@@ -1073,6 +1128,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         : {}),
       notifyTelegram: tradeForm.notifyTelegram,
       includeLinks: tradeForm.includeLinks,
+      editExistingTelegram: tradeForm.editExistingTelegram,
+      resetToActive: tradeForm.resetToActive,
     });
     setEditingTradeId(null);
   };
@@ -2515,6 +2572,21 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             Update Position
                           </button>
 
+                          {trade.status !== 'ACTIVE' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateTradeStatus(trade, 'ACTIVE', undefined, false, {
+                                  partialPips: undefined,
+                                })
+                              }
+                              title="Silently reset status back to Active and clear profit/TP1 locks without posting to Telegram — auto-alerts wait until live price hits the levels."
+                              className="px-3 py-1.5 text-xs font-medium bg-[#131924] hover:bg-[#1B2434] border border-[#F59E0B]/40 text-[#F59E0B] rounded cursor-pointer whitespace-nowrap"
+                            >
+                              Reset Active
+                            </button>
+                          )}
+
                           {isClosedTrade && shouldCollapseOwnerClosed && (
                             <button
                               type="button"
@@ -3470,6 +3542,45 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 <span>Send Telegram update alert</span>
                               </label>
 
+                              {tradeForm.notifyTelegram &&
+                                (trade.telegramMessageRefs?.length ?? 0) > 0 && (
+                                  <label className="inline-flex items-center gap-2 text-xs text-[#38BDF8] cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={tradeForm.editExistingTelegram}
+                                      onChange={(e) =>
+                                        setTradeForm((f) => ({
+                                          ...f,
+                                          editExistingTelegram: e.target.checked,
+                                        }))
+                                      }
+                                      className="accent-[#38BDF8]"
+                                    />
+                                    <span>
+                                      Edit existing Telegram post in place (no duplicate message)
+                                    </span>
+                                  </label>
+                                )}
+
+                              {trade.status !== 'ACTIVE' && (
+                                <label className="inline-flex items-center gap-2 text-xs text-[#F59E0B] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={tradeForm.resetToActive}
+                                    onChange={(e) =>
+                                      setTradeForm((f) => ({
+                                        ...f,
+                                        resetToActive: e.target.checked,
+                                      }))
+                                    }
+                                    className="accent-[#F59E0B]"
+                                  />
+                                  <span>
+                                    Reset status to Active &amp; wait for live price before auto-alerting
+                                  </span>
+                                </label>
+                              )}
+
                               {tradeForm.notifyTelegram && (
                                 <label className="inline-flex items-center gap-2 text-xs text-[#8B97A8] cursor-pointer">
                                   <input
@@ -3508,8 +3619,11 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                   side: trade.side,
                                   orderType: tradeForm.orderType,
                                   timeframe: trade.timeframe,
-                                  status: trade.status,
+                                  status: tradeForm.resetToActive ? 'ACTIVE' : trade.status,
                                   eventKind: 'TRADE_UPDATE',
+                                  editedInPlace:
+                                    tradeForm.editExistingTelegram &&
+                                    Boolean(trade.telegramMessageRefs?.length),
                                   entryPrice: tradeForm.entryPrice.trim() || 'TBD',
                                   stopLoss: tradeForm.stopLoss.trim() || 'TBD',
                                   tp1: tradeForm.tp1.trim() || undefined,
@@ -3522,8 +3636,12 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                       tradeForm.telegramTarget === 'VIP_ONLY' ||
                                       tradeForm.telegramTarget === 'BOTH'
                                   ),
-                                  resultPips: trade.resultPips,
-                                  partialPips: trade.partialPips,
+                                  resultPips: tradeForm.resetToActive
+                                    ? undefined
+                                    : trade.resultPips,
+                                  partialPips: tradeForm.resetToActive
+                                    ? undefined
+                                    : trade.partialPips,
                                   includeLinks: tradeForm.includeLinks,
                                   tradesUrl:
                                     typeof window !== 'undefined'
