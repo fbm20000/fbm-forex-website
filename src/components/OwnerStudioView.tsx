@@ -167,8 +167,9 @@ interface OwnerStudioViewProps {
       moveSlToBreakeven?: boolean;
       outcomeImageUrl?: string | null;
       partialPips?: number;
+      orderType?: OrderType;
     }
-  ) => Promise<void>;
+  ) => Promise<unknown>;
   onDeleteTrade: (trade: SharedTrade) => Promise<void>;
   onBroadcastTradeAlert: (
     trade: SharedTrade,
@@ -813,6 +814,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         notes: note,
         moveSlToBreakeven: moveBe,
         includeLinks: true,
+        ...(metrics.trigger === 'LIMIT_FILLED' ? { orderType: 'MARKET' as const } : {}),
       });
     } catch (err) {
       console.error('Quick update error:', err);
