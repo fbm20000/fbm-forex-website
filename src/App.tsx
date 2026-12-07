@@ -2992,11 +2992,25 @@ export default function App() {
     includeLinks?: boolean;
     targetChannel?: TelegramTargetChannel;
   }) => {
-    if (!firebaseUser || !profile || !isAdmin) return;
+    if (!firebaseUser) {
+      showToast('Please sign in to save trades.');
+      return;
+    }
+    if (!profile) {
+      showToast('Trader profile not loaded yet. Please wait a moment.');
+      return;
+    }
+    if (!isAdmin) {
+      showToast('Owner authorization required to publish trades.');
+      return;
+    }
 
     const cleanTp1 = draft.tp1?.trim().slice(0, 24);
     const cleanTp2 = draft.tp2?.trim().slice(0, 24);
-    if (!cleanTp1 && !cleanTp2) return;
+    if (!cleanTp1 && !cleanTp2) {
+      showToast('At least TP1 or TP2 is required to publish a trade setup.');
+      return;
+    }
 
     const tradeId = `trd_${Date.now()}_${firebaseUser.uid.slice(0, 6)}`;
     const initEventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
@@ -4471,7 +4485,14 @@ export default function App() {
     notifyTelegram?: boolean;
     telegramTarget?: TelegramTargetChannel;
   }) => {
-    if (!firebaseUser || !isAdmin) return;
+    if (!firebaseUser) {
+      showToast('Please sign in to publish market outlook.');
+      return;
+    }
+    if (!isAdmin) {
+      showToast('Owner authorization required to publish market outlook.');
+      return;
+    }
     const postId = `pst_${Date.now()}_${firebaseUser.uid.slice(0, 6)}`;
     const path = `deskPosts/${postId}`;
     const cleanImg =
