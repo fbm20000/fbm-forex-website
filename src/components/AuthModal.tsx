@@ -23,6 +23,9 @@ interface AuthModalProps {
   vipExpiresAtMs?: number | null;
   vipInviteLink?: string | null;
   vipTelegramUsername?: string | null;
+  vipWelcomeSentAt?: number | null;
+  telegramBotUsername?: string | null;
+  currentUserUid?: string | null;
   nowMs?: number;
   authLoading: boolean;
   authError: string | null;
@@ -45,6 +48,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   vipExpiresAtMs = null,
   vipInviteLink = null,
   vipTelegramUsername = null,
+  vipWelcomeSentAt = null,
+  telegramBotUsername = null,
+  currentUserUid = null,
   nowMs,
   authLoading,
   authError,
@@ -121,6 +127,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     : vipStatus === 'REVOKED'
     ? 'Access Revoked'
     : 'Standard Free Account';
+
+  const connectBotUrl =
+    telegramBotUsername && currentUserUid
+      ? `https://t.me/${telegramBotUsername}?start=vip_${currentUserUid}`
+      : null;
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -352,7 +363,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <div className="space-y-2">
                       <div>
                         <label className="block text-[11px] text-[#8B97A8] mb-1">
-                          Telegram @username (for VIP channel welcome &amp; auto-sync)
+                          Telegram @username (for VIP channel access)
                         </label>
                         <input
                           type="text"
@@ -374,6 +385,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           : 'Request VIP Access Approval'}
                       </button>
                     </div>
+                  )}
+
+                  {vipStatus === 'PENDING' && (
+                    <p className="text-[11px] leading-relaxed text-[#A8B4C4]">
+                      Your VIP request is awaiting owner approval. Once approved, tap the Join VIP Telegram Channel button and our bot will add you and send your private welcome DM automatically.
+                    </p>
                   )}
 
                   {(vipStatus === 'REVOKED' || isVipExpired) && (

@@ -281,6 +281,11 @@ export interface TelegramAlertConfigStatus {
   vipChatTitle?: string | null;
   vipStatsError?: string | null;
   statsUpdatedAt?: number | null;
+  webhookConfigured?: boolean;
+  webhookUrl?: string | null;
+  webhookSecretConfigured?: boolean;
+  webhookPendingCount?: number;
+  webhookLastError?: string | null;
 }
 
 export interface AlertDispatch {

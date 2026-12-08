@@ -54,6 +54,9 @@ interface SharedTradesViewProps {
   vipExpiresAtMs?: number | null;
   vipInviteLink?: string | null;
   vipTelegramUsername?: string | null;
+  vipWelcomeSentAt?: number | null;
+  telegramBotUsername?: string | null;
+  currentUserUid?: string | null;
   nowMs?: number;
   externalFilterTab?: TradeFilterTab | null;
   journalEntries?: Record<string, TraderJournalEntry>;
@@ -104,6 +107,9 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   vipExpiresAtMs = null,
   vipInviteLink = null,
   vipTelegramUsername = null,
+  vipWelcomeSentAt = null,
+  telegramBotUsername = null,
+  currentUserUid = null,
   nowMs,
   externalFilterTab = null,
   journalEntries = {},

@@ -203,6 +203,9 @@ interface OwnerStudioViewProps {
     emailError?: string;
   } | null>;
   onRefreshAlertStatus: () => Promise<void>;
+  onSetupTelegramWebhook?: (
+    action: 'SET_WEBHOOK' | 'DELETE_WEBHOOK'
+  ) => Promise<void>;
   telegramReactionSyncMeta?: {
     configured: boolean;
     mode: string;
@@ -476,6 +479,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   onBroadcastRecap,
   onSendTestAlert,
   onRefreshAlertStatus,
+  onSetupTelegramWebhook,
   telegramReactionSyncMeta = null,
   unlinkedTelegramReactions = [],
   onLinkTelegramPost,
@@ -623,6 +627,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [testingAlert, setTestingAlert] = useState(false);
   const [testingVipAlert, setTestingVipAlert] = useState(false);
   const [refreshingAlertStatus, setRefreshingAlertStatus] = useState(false);
+  const [settingWebhook, setSettingWebhook] = useState(false);
   const [lastTestResult, setLastTestResult] = useState<{
     telegramStatus: AlertDispatch['telegramStatus'];
     vipTelegramStatus?: AlertDispatch['telegramStatus'];
@@ -4418,18 +4423,19 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                       TG Linked
                                       {m.telegramUsername
                                         ? ` · ${m.telegramUsername}`
-                                        : ` · ID ${m.telegramUserId}`}
+                                        : ''}{' '}
+                                      (ID {m.telegramUserId})
                                     </span>
                                   ) : m.telegramInviteLink ? (
-                                    <span className="text-[11px] font-semibold text-[#3B82F6]">
-                                      Invite Ready
+                                    <span className="text-[11px] font-semibold text-[#F59E0B]">
+                                      Awaiting Channel Join
                                       {m.telegramUsername
                                         ? ` · ${m.telegramUsername}`
                                         : ''}
                                     </span>
                                   ) : m.telegramUsername ? (
                                     <span className="text-[11px] font-mono text-[#C5D0DF]">
-                                      {m.telegramUsername}
+                                      {m.telegramUsername} (No TG ID yet)
                                     </span>
                                   ) : (
                                     <span className="text-[11px] text-[#6E7B8F]">
@@ -4474,9 +4480,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                     {isEditingTg ? 'Close' : 'Edit TG'}
                                   </button>
                                 </div>
-                                {m.telegramWelcomeSentAt && (
+                                {Boolean(m.telegramWelcomeSentAt) && (
                                   <div className="text-[10px] text-[#6E7B8F]">
-                                    Welcome posted to VIP channel
+                                    Private welcome DM sent
                                   </div>
                                 )}
                                 {isEditingTg && (
@@ -5385,6 +5391,100 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     </div>
                   </div>
                 </div>
+              </div>
+
+              {/* 24/7 Instant Telegram Webhook Control */}
+              <div className="bg-[#090D14] border border-[#18202C] rounded-md p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Radio
+                      className={`w-4 h-4 ${
+                        alertConfigStatus?.webhookConfigured
+                          ? 'text-[#10B981]'
+                          : 'text-[#F59E0B]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="font-semibold text-white">
+                      24/7 Instant Telegram Webhook
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-mono font-semibold rounded border ${
+                        alertConfigStatus?.webhookConfigured
+                          ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/30'
+                          : 'bg-[#F59E0B]/10 text-[#F59E0B] border-[#F59E0B]/30'
+                      }`}
+                    >
+                      {alertConfigStatus?.webhookConfigured
+                        ? 'Active (24/7 Instant)'
+                        : 'Polling Only (Website Open)'}
+                    </span>
+                  </div>
+                  <p className="text-[#8B97A8] leading-relaxed">
+                    Instantly approves VIP join requests, sends private VIP welcome DMs, and captures Telegram reactions 24/7—even when the website is closed.
+                  </p>
+                  {alertConfigStatus?.webhookUrl && (
+                    <div className="font-mono text-[11px] text-[#C5D0DF] truncate">
+                      Endpoint: {alertConfigStatus.webhookUrl}
+                      {typeof alertConfigStatus.webhookPendingCount === 'number' &&
+                      alertConfigStatus.webhookPendingCount > 0
+                        ? ` (${alertConfigStatus.webhookPendingCount} pending)`
+                        : ''}
+                    </div>
+                  )}
+                  {alertConfigStatus?.webhookLastError && (
+                    <div className="font-mono text-[11px] text-[#EF4444]">
+                      Last Telegram webhook note: {alertConfigStatus.webhookLastError}
+                    </div>
+                  )}
+                </div>
+
+                {onSetupTelegramWebhook && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={settingWebhook}
+                      onClick={async () => {
+                        setSettingWebhook(true);
+                        try {
+                          await onSetupTelegramWebhook('SET_WEBHOOK');
+                        } finally {
+                          setSettingWebhook(false);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md cursor-pointer disabled:opacity-50 ${
+                        alertConfigStatus?.webhookConfigured
+                          ? 'bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#C5D0DF]'
+                          : 'bg-[#10B981] hover:bg-[#059669] text-[#05100B]'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                      {settingWebhook
+                        ? 'Configuring...'
+                        : alertConfigStatus?.webhookConfigured
+                        ? 'Re-sync Webhook'
+                        : 'Enable Instant Webhook'}
+                    </button>
+
+                    {alertConfigStatus?.webhookConfigured && (
+                      <button
+                        type="button"
+                        disabled={settingWebhook}
+                        onClick={async () => {
+                          setSettingWebhook(true);
+                          try {
+                            await onSetupTelegramWebhook('DELETE_WEBHOOK');
+                          } finally {
+                            setSettingWebhook(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#131924] hover:bg-[#1B2434] disabled:opacity-50 border border-[#243044] text-[#8B97A8] hover:text-white rounded-md cursor-pointer"
+                      >
+                        Switch to Polling
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {lastTestResult && (

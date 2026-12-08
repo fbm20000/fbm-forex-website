@@ -15,7 +15,7 @@ export default {
     if (!parsed.ok) return parsed.response;
 
     const secretHeader = req.headers.get('x-telegram-bot-api-secret-token');
-    const result = processTelegramWebhook(secretHeader, parsed.data);
+    const result = await processTelegramWebhook(secretHeader, parsed.data);
 
     return jsonResponse(result.status, result.body);
   },
