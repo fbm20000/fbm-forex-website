@@ -40,6 +40,7 @@ import {
 import { AlertTriangle, Radio } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { HeroSection } from './components/HeroSection';
+import { BrokerRecommendationBanner } from './components/BrokerRecommendationBanner';
 import { SessionNewsStrip } from './components/SessionNewsStrip';
 import { SharedTradesView, TradeFilterTab } from './components/SharedTradesView';
 import {
@@ -6247,6 +6248,8 @@ export default function App() {
               onOpenAuth={handleOpenAuth}
               onSignOut={handleSignOut}
             />
+
+            <BrokerRecommendationBanner />
 
             <SessionNewsStrip
               events={displayedEvents}

@@ -14,8 +14,10 @@ import {
   SocialChannel,
   UserProfile,
 } from '../types/trading';
-import tradingDeskBannerImg from '../assets/images/trading_desk_banner_1796120082921.jpg';
-import traderFounderAvatarImg from '../assets/images/trader_founder_avatar_1796120080416.jpg';
+
+const HERO_MAIN_IMAGE = '/assets/aistudio/IMG_8389_c1d30063.JPG';
+const HERO_BADGE_IMAGE =
+  '/assets/aistudio/F717EBF7-3A25-4923-9CAB-8B3CC222AA31_15e74a87.PNG';
 
 interface HeroSectionProps {
   trades: SharedTrade[];
@@ -279,28 +281,28 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <div className="lg:col-span-5">
             <div
               data-keep-dark="true"
-              className="relative h-full min-h-[280px] lg:min-h-[380px] rounded-lg overflow-hidden border border-[#1E2532] bg-[#10151E]"
+              className="relative h-full min-h-[280px] lg:min-h-[380px] max-h-[440px] rounded-lg overflow-hidden border border-[#1E2532] bg-black"
             >
               {!bannerError && (
                 <img
-                  src={tradingDeskBannerImg}
-                  alt="fbm forex trading desk"
+                  src={HERO_MAIN_IMAGE}
+                  alt="fbm forex candlesticks"
                   referrerPolicy="no-referrer"
                   onError={() => setBannerError(true)}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover object-center"
                 />
               )}
               <div className="absolute inset-0 bg-gradient-to-t from-[#090C11] via-[#090C11]/35 to-transparent" />
 
               <div className="absolute bottom-0 left-0 right-0 p-5 flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-md overflow-hidden border border-[#2B374B] bg-[#161D2B] shrink-0 flex items-center justify-center">
+                <div className="w-16 h-11 rounded-md overflow-hidden border border-[#2B374B] bg-[#222224] shrink-0 flex items-center justify-center">
                   {!avatarError ? (
                     <img
-                      src={traderFounderAvatarImg}
-                      alt="fbm forex Lead Strategist"
+                      src={HERO_BADGE_IMAGE}
+                      alt="FBM forex logo"
                       referrerPolicy="no-referrer"
                       onError={() => setAvatarError(true)}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   ) : (
                     <span className="text-xs font-bold text-white">FBM</span>
