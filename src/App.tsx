@@ -2547,6 +2547,8 @@ export default function App() {
         status: 'APPROVED',
         expiresAtMs,
         inviteCodeId: cleanCode,
+        telegramInviteLink: deleteField(),
+        telegramWelcomeSentAt: deleteField(),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -5016,7 +5018,10 @@ export default function App() {
         ...(formattedTgUser ? { telegramUsername: formattedTgUser } : {}),
         ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
         ...(status === 'REVOKED' || status === 'EXPIRED'
-          ? { telegramWelcomeSentAt: deleteField() }
+          ? {
+              telegramWelcomeSentAt: deleteField(),
+              telegramInviteLink: deleteField(),
+            }
           : {}),
         updatedAt: serverTimestamp(),
       });
@@ -5033,6 +5038,8 @@ export default function App() {
             email: member?.email,
             telegramUsername: formattedTgUser,
             telegramUserId: cleanTgId || undefined,
+            telegramInviteLink: member?.telegramInviteLink,
+            reuseInviteLink: false,
             durationDays: durationDays ?? 0,
             expiresAtMs: expiresAtMs ?? 0,
             targetChannel: 'VIP_ONLY',
@@ -5124,6 +5131,61 @@ export default function App() {
     }
   };
 
+  const handleRefreshVipInviteLink = async (uid: string) => {
+    if (!isAdmin) return;
+    const member = vipMembersRef.current.find((m) => m.uid === uid);
+    if (!member || member.status !== 'APPROVED') return;
+    const path = `vipMembers/${uid}`;
+    const memberLabel = member.displayName || member.traderHandle || 'VIP Member';
+    const daysLeft =
+      member.expiresAtMs && member.expiresAtMs > 0
+        ? Math.max(1, Math.ceil((member.expiresAtMs - Date.now()) / 86_400_000))
+        : 0;
+    try {
+      const res = await dispatchTelegramPayload(
+        {
+          alertType: 'VIP_APPROVED',
+          memberUid: uid,
+          displayName: memberLabel,
+          email: member.email,
+          telegramUsername: member.telegramUsername,
+          telegramUserId: member.telegramUserId,
+          telegramInviteLink: member.telegramInviteLink,
+          reuseInviteLink: false,
+          durationDays: daysLeft,
+          expiresAtMs: member.expiresAtMs ?? 0,
+          targetChannel: 'VIP_ONLY',
+        },
+        {
+          symbol: 'VIP',
+          fallbackHeadline: `VIP Link Refreshed: ${memberLabel}`,
+        },
+        { silentWhenUnconfigured: false }
+      );
+      if (res?.telegramInviteLink) {
+        await updateDoc(doc(db, 'vipMembers', uid), {
+          telegramInviteLink: res.telegramInviteLink.slice(0, 200),
+          ...(res.resolvedTelegramUserId
+            ? { telegramUserId: res.resolvedTelegramUserId.slice(0, 32) }
+            : {}),
+          ...(res.telegramWelcomeDmSent
+            ? { telegramWelcomeSentAt: Date.now() }
+            : {}),
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          res.telegramWelcomeDmSent
+            ? `Fresh VIP Telegram link created & texted to ${memberLabel}`
+            : `Fresh VIP Telegram link saved for ${memberLabel}`
+        );
+      } else if (res?.vipTelegramError) {
+        showToast(`Could not create VIP link: ${res.vipTelegramError}`);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
   // Owner background expiration sweep: removes expired VIP members from website & Telegram VIP channel
   useEffect(() => {
     if (!authReady || !isAdmin || !firebaseUser || vipMembers.length === 0) {
@@ -5147,6 +5209,8 @@ export default function App() {
         try {
           await updateDoc(doc(db, 'vipMembers', m.uid), {
             status: 'EXPIRED',
+            telegramWelcomeSentAt: deleteField(),
+            telegramInviteLink: deleteField(),
             updatedAt: serverTimestamp(),
           });
           const res = await dispatchTelegramPayload(
@@ -6432,6 +6496,7 @@ export default function App() {
             onDeleteDeskPost={handleDeleteDeskPost}
             onUpdateVipStatus={handleUpdateVipStatus}
             onUpdateVipTelegramInfo={handleUpdateVipTelegramInfo}
+            onRefreshVipInviteLink={handleRefreshVipInviteLink}
             onDeleteVipMember={handleDeleteVipMember}
             onCreateVipInvite={handleCreateVipInvite}
             onDeleteVipInvite={handleDeleteVipInvite}

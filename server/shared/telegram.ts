@@ -856,7 +856,38 @@ async function captureTelegramMembershipUpdate(
           Date.now() >= regMatch.expiresAtMs);
 
       if (regMatch.status === 'APPROVED' && !isExpired) {
+        const cleanReqUsername = reqUsername
+          ? reqUsername.trim().replace(/^@+/, '').toLowerCase()
+          : '';
+        const isDifferentBoundUser =
+          Boolean(regMatch.userId && regMatch.userId !== reqUserId) &&
+          Boolean(
+            !regMatch.username || cleanReqUsername !== regMatch.username
+          );
+        if (isDifferentBoundUser) {
+          await fetch(`${tgBase}/declineChatJoinRequest`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: reqChatId,
+              user_id: reqUserId,
+            }),
+            signal: AbortSignal.timeout(4500),
+          }).catch(() => null);
+          return;
+        }
         try {
+          await fetch(`${tgBase}/unbanChatMember`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: reqChatId,
+              user_id: reqUserId,
+              only_if_banned: true,
+            }),
+            signal: AbortSignal.timeout(4000),
+          }).catch(() => null);
+
           const appRes = await fetch(`${tgBase}/approveChatJoinRequest`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -878,17 +909,6 @@ async function captureTelegramMembershipUpdate(
               ))
           ) {
             approvedNow = true;
-            if (reqInviteLink && reqInviteLink.startsWith('https://t.me/')) {
-              await fetch(`${tgBase}/revokeChatInviteLink`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  chat_id: reqChatId,
-                  invite_link: reqInviteLink,
-                }),
-                signal: AbortSignal.timeout(4500),
-              }).catch(() => null);
-            }
             if (!regMatch.welcomeDmSentAt) {
               const dmRes = await sendPrivateVipWelcomeDm({
                 tgBase,
@@ -898,6 +918,7 @@ async function captureTelegramMembershipUpdate(
                 username: reqUsername || regMatch.username,
                 durationDays: regMatch.durationDays,
                 expiresAtMs: regMatch.expiresAtMs,
+                inviteLink: reqInviteLink || regMatch.inviteLink,
               });
               if (dmRes.ok) {
                 welcomeSentNowAt = Date.now();
@@ -2932,17 +2953,6 @@ export async function dispatchOwnerAlerts(options: {
                 ))
             ) {
               joinRequestApprovedNow = true;
-              if (existingInviteLink && existingInviteLink.startsWith('https://t.me/')) {
-                await fetch(`${tgBase}/revokeChatInviteLink`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    chat_id: resolvedVipChatId,
-                    invite_link: existingInviteLink,
-                  }),
-                  signal: AbortSignal.timeout(4500),
-                }).catch(() => null);
-              }
             } else if (appJson.description) {
               vipTelegramError = String(appJson.description).slice(0, 180);
             }
@@ -2960,6 +2970,17 @@ export async function dispatchOwnerAlerts(options: {
         ) {
           generatedVipInviteLink = existingInviteLink;
         } else if (!joinRequestApprovedNow) {
+          if (existingInviteLink && existingInviteLink.startsWith('https://t.me/')) {
+            await fetch(`${tgBase}/revokeChatInviteLink`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: resolvedVipChatId,
+                invite_link: existingInviteLink,
+              }),
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null);
+          }
           try {
             const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
               method: 'POST',
@@ -2997,7 +3018,11 @@ export async function dispatchOwnerAlerts(options: {
             username: cleanHandle || undefined,
             durationDays,
             expiresAtMs,
-            inviteLink: joinRequestApprovedNow ? undefined : generatedVipInviteLink,
+            inviteLink:
+              generatedVipInviteLink ||
+              (existingInviteLink.startsWith('https://t.me/')
+                ? existingInviteLink
+                : undefined),
             tradesUrl,
           });
           if (dmRes.ok) {

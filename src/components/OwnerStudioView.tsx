@@ -285,6 +285,7 @@ interface OwnerStudioViewProps {
     telegramUsername: string,
     telegramUserId: string
   ) => Promise<void>;
+  onRefreshVipInviteLink?: (uid: string) => Promise<void>;
   onDeleteVipMember: (uid: string) => Promise<void>;
   onCreateVipInvite: (durationDays: number, customCode?: string) => Promise<void>;
   onDeleteVipInvite: (code: string) => Promise<void>;
@@ -492,6 +493,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   onDeleteDeskPost,
   onUpdateVipStatus,
   onUpdateVipTelegramInfo,
+  onRefreshVipInviteLink,
   onDeleteVipMember,
   onCreateVipInvite,
   onDeleteVipInvite,
@@ -611,6 +613,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [vipTgIdInputs, setVipTgIdInputs] = useState<Record<string, string>>({});
   const [editingVipTgUid, setEditingVipTgUid] = useState<string | null>(null);
   const [savingVipTgUid, setSavingVipTgUid] = useState<string | null>(null);
+  const [refreshingVipLinkUid, setRefreshingVipLinkUid] = useState<string | null>(null);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [inviteDurationDays, setInviteDurationDays] = useState<number>(30);
   const [creatingInvite, setCreatingInvite] = useState(false);
@@ -4579,21 +4582,42 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                   </>
                                 )}
                                 {isActiveVip && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onUpdateVipStatus(
-                                        m.uid,
-                                        'REVOKED',
-                                        undefined,
-                                        tgIdVal || undefined,
-                                        tgUserVal || undefined
-                                      )
-                                    }
-                                    className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] border border-[#243044] text-[#EF4444] rounded cursor-pointer"
-                                  >
-                                    Revoke
-                                  </button>
+                                  <>
+                                    {onRefreshVipInviteLink && (
+                                      <button
+                                        type="button"
+                                        disabled={refreshingVipLinkUid === m.uid}
+                                        onClick={async () => {
+                                          setRefreshingVipLinkUid(m.uid);
+                                          try {
+                                            await onRefreshVipInviteLink(m.uid);
+                                          } finally {
+                                            setRefreshingVipLinkUid(null);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] hover:bg-[#1B2434] disabled:opacity-50 border border-[#243044] text-[#C5D0DF] rounded cursor-pointer"
+                                      >
+                                        {refreshingVipLinkUid === m.uid
+                                          ? 'Refreshing...'
+                                          : 'New TG Link'}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateVipStatus(
+                                          m.uid,
+                                          'REVOKED',
+                                          undefined,
+                                          tgIdVal || undefined,
+                                          tgUserVal || undefined
+                                        )
+                                      }
+                                      className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] border border-[#243044] text-[#EF4444] rounded cursor-pointer"
+                                    >
+                                      Revoke
+                                    </button>
+                                  </>
                                 )}
                                 <button
                                   type="button"
