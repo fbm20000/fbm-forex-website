@@ -2970,17 +2970,6 @@ export async function dispatchOwnerAlerts(options: {
         ) {
           generatedVipInviteLink = existingInviteLink;
         } else if (!joinRequestApprovedNow) {
-          if (existingInviteLink && existingInviteLink.startsWith('https://t.me/')) {
-            await fetch(`${tgBase}/revokeChatInviteLink`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: resolvedVipChatId,
-                invite_link: existingInviteLink,
-              }),
-              signal: AbortSignal.timeout(4500),
-            }).catch(() => null);
-          }
           try {
             const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
               method: 'POST',
@@ -2988,7 +2977,6 @@ export async function dispatchOwnerAlerts(options: {
               body: JSON.stringify({
                 chat_id: resolvedVipChatId,
                 name: `VIP · ${memberDisplayName}`.slice(0, 32),
-                creates_join_request: true,
               }),
               signal: AbortSignal.timeout(4500),
             });
