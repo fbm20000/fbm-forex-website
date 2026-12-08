@@ -149,6 +149,7 @@ interface OwnerStudioViewProps {
       autoProfitAlertEnabled?: boolean;
       autoProfitPips?: number;
       autoProfitMoveSlBe?: boolean;
+      autoTp1MoveSlBe?: boolean;
       autoNearTp1Enabled?: boolean;
       autoNearTp2Enabled?: boolean;
       autoNearTpBufferPips?: number;
@@ -244,10 +245,12 @@ interface OwnerStudioViewProps {
     channelPlatform: SocialPlatform;
     symbol: string;
     timeframe: OutlookTimeframe;
-    bias: 'Bullish' | 'Bearish' | 'Neutral';
-    headline: string;
+    bias?: 'Bullish' | 'Bearish' | 'Neutral';
+    headline?: string;
     body: string;
     imageUrl?: string;
+    scheduledPublishAt?: number;
+    isScheduled?: boolean;
     notifyTelegram?: boolean;
     telegramTarget?: TelegramTargetChannel;
   }) => Promise<void>;
@@ -257,17 +260,27 @@ interface OwnerStudioViewProps {
       channelPlatform: SocialPlatform;
       symbol: string;
       timeframe: OutlookTimeframe;
-      bias: 'Bullish' | 'Bearish' | 'Neutral';
-      headline: string;
+      bias?: 'Bullish' | 'Bearish' | 'Neutral';
+      headline?: string;
       body: string;
       imageUrl?: string;
+      scheduledPublishAt?: number;
+      isScheduled?: boolean;
     }
   ) => Promise<void>;
+  onPublishScheduledDeskPost?: (post: CommunityPost) => Promise<void>;
   onDeleteDeskPost: (postId: string) => Promise<void>;
   onUpdateVipStatus: (
     uid: string,
     status: VipStatus,
-    durationDays?: number
+    durationDays?: number,
+    telegramUserIdOverride?: string,
+    telegramUsernameOverride?: string
+  ) => Promise<void>;
+  onUpdateVipTelegramInfo?: (
+    uid: string,
+    telegramUsername: string,
+    telegramUserId: string
   ) => Promise<void>;
   onDeleteVipMember: (uid: string) => Promise<void>;
   onCreateVipInvite: (durationDays: number, customCode?: string) => Promise<void>;
@@ -471,8 +484,10 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   onDeleteDraft,
   onCreateDeskPost,
   onUpdateDeskPost,
+  onPublishScheduledDeskPost,
   onDeleteDeskPost,
   onUpdateVipStatus,
+  onUpdateVipTelegramInfo,
   onDeleteVipMember,
   onCreateVipInvite,
   onDeleteVipInvite,
@@ -545,6 +560,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     autoProfitAlertEnabled: false,
     autoProfitPips: '30',
     autoProfitMoveSlBe: false,
+    autoTp1MoveSlBe: true,
     autoNearTp1Enabled: false,
     autoNearTp2Enabled: false,
     autoNearTpBufferPips: '8',
@@ -585,6 +601,12 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [vipApprovalDuration, setVipApprovalDuration] = useState<
     Record<string, number>
   >({});
+  const [vipTgUserInputs, setVipTgUserInputs] = useState<Record<string, string>>(
+    {}
+  );
+  const [vipTgIdInputs, setVipTgIdInputs] = useState<Record<string, string>>({});
+  const [editingVipTgUid, setEditingVipTgUid] = useState<string | null>(null);
+  const [savingVipTgUid, setSavingVipTgUid] = useState<string | null>(null);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [inviteDurationDays, setInviteDurationDays] = useState<number>(30);
   const [creatingInvite, setCreatingInvite] = useState(false);
@@ -658,12 +680,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [postPlatform, setPostPlatform] = useState<SocialPlatform>('Telegram');
   const [postSymbol, setPostSymbol] = useState('XAU/USD');
   const [postTimeframe, setPostTimeframe] = useState<OutlookTimeframe>('4H');
-  const [postBias, setPostBias] = useState<'Bullish' | 'Bearish' | 'Neutral'>(
-    'Bullish'
-  );
-  const [postHeadline, setPostHeadline] = useState('');
   const [postBody, setPostBody] = useState('');
   const [postImageUrl, setPostImageUrl] = useState('');
+  const [postScheduledAt, setPostScheduledAt] = useState('');
   const [postUploadingImg, setPostUploadingImg] = useState(false);
   const [postNotifyTelegram, setPostNotifyTelegram] = useState(true);
   const [postTelegramTarget, setPostTelegramTarget] =
@@ -1005,6 +1024,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
               ).suggestedProfitAlertPips
             ),
       autoProfitMoveSlBe: Boolean(trade.autoProfitMoveSlBe),
+      autoTp1MoveSlBe: trade.autoTp1MoveSlBe !== false,
       autoNearTp1Enabled: Boolean(trade.autoNearTp1Enabled),
       autoNearTp2Enabled: Boolean(trade.autoNearTp2Enabled),
       autoNearTpBufferPips:
@@ -1121,6 +1141,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       autoProfitAlertEnabled: Boolean(cleanProfitPips),
       ...(cleanProfitPips !== undefined ? { autoProfitPips: cleanProfitPips } : {}),
       autoProfitMoveSlBe: Boolean(cleanProfitPips && tradeForm.autoProfitMoveSlBe),
+      autoTp1MoveSlBe: tradeForm.autoTp1MoveSlBe,
       autoNearTp1Enabled: Boolean(cleanTp1 && tradeForm.autoNearTp1Enabled),
       autoNearTp2Enabled: Boolean(cleanTp2 && tradeForm.autoNearTp2Enabled),
       ...(cleanNearBuffer !== undefined
@@ -1203,7 +1224,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     await onUpdateTradeStatus(trade, status, pipsVal, outcomeNotifyTelegram, {
       includeLinks: outcomeIncludeLinks,
       notes: cleanNote,
-      moveSlToBreakeven: status === 'IN_PROFIT' && moveSlToBreakeven,
+      moveSlToBreakeven:
+        (status === 'IN_PROFIT' || status === 'TP1_HIT') && moveSlToBreakeven,
       outcomeImageUrl: cleanOutcomeImg || null,
       partialPips: partialVal,
     });
@@ -1370,10 +1392,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     setPostPlatform('Telegram');
     setPostSymbol('XAU/USD');
     setPostTimeframe('4H');
-    setPostBias('Bullish');
-    setPostHeadline('');
     setPostBody('');
     setPostImageUrl('');
+    setPostScheduledAt('');
     setPostError(null);
   };
 
@@ -1382,10 +1403,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     setPostPlatform(p.channelPlatform);
     setPostSymbol(p.symbol);
     setPostTimeframe(p.timeframe ?? '4H');
-    setPostBias(p.bias);
-    setPostHeadline(p.headline);
     setPostBody(p.body);
     setPostImageUrl(p.imageUrl ?? '');
+    setPostScheduledAt(
+      p.scheduledPublishAt
+        ? new Date(p.scheduledPublishAt).toISOString().slice(0, 16)
+        : ''
+    );
     setPostError(null);
   };
 
@@ -1416,13 +1440,12 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const handlePostSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const sym = postSymbol.trim().toUpperCase().slice(0, 20);
-    const headline = postHeadline.trim().slice(0, 140);
     const body = postBody.trim().slice(0, 1000);
     const cleanImg = postImageUrl.trim();
 
-    if (sym.length < 2 || headline.length < 3 || body.length < 3) {
+    if (sym.length < 2 || body.length < 3) {
       setPostError(
-        'Pair, headline (3+ chars), and outlook notes (3+ chars) are required.'
+        'Pair (e.g. XAU/USD) and outlook notes (3+ characters) are required.'
       );
       return;
     }
@@ -1430,6 +1453,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       setPostError('Chart / Image URL must begin with https://.');
       return;
     }
+
+    const scheduledPublishAt = postScheduledAt
+      ? new Date(postScheduledAt).getTime()
+      : undefined;
+    const isScheduled = Boolean(
+      scheduledPublishAt && scheduledPublishAt > Date.now()
+    );
 
     setPostError(null);
     setPostSaving(true);
@@ -1439,20 +1469,20 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
           channelPlatform: postPlatform,
           symbol: sym,
           timeframe: postTimeframe,
-          bias: postBias,
-          headline,
           body,
           imageUrl: cleanImg ? cleanImg.slice(0, 500) : undefined,
+          scheduledPublishAt,
+          isScheduled,
         });
       } else {
         await onCreateDeskPost({
           channelPlatform: postPlatform,
           symbol: sym,
           timeframe: postTimeframe,
-          bias: postBias,
-          headline,
           body,
           imageUrl: cleanImg ? cleanImg.slice(0, 500) : undefined,
+          scheduledPublishAt,
+          isScheduled,
           notifyTelegram: postNotifyTelegram,
           telegramTarget: postTelegramTarget,
         });
@@ -1593,7 +1623,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
             </div>
             <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-white">
-              {vipMembers.filter((m) => m.status === 'APPROVED').length}
+              {
+                vipMembers.filter(
+                  (m) =>
+                    m.status === 'APPROVED' &&
+                    (!m.expiresAtMs || m.expiresAtMs === 0 || nowMs < m.expiresAtMs)
+                ).length
+              }
               <span className="text-xs font-normal text-[#F59E0B] ml-2">
                 {pendingVipCount > 0 ? `(${pendingVipCount} pending)` : ''}
               </span>
@@ -2294,7 +2330,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             · {trade.likes} likes
                           </span>
                           {(trade.telegramReactionCount ?? 0) > 0 && (
-                            <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#38BDF8]">
+                            <span className="inline-flex items-center gap-1 text-[#38BDF8]">
                               · TG {trade.telegramReactionSummary || trade.telegramReactionCount}
                             </span>
                           )}
@@ -2575,11 +2611,18 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                           {trade.status !== 'ACTIVE' && (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                if (
+                                  !window.confirm(
+                                    'Are you sure you want to reset this trade back to Active status? Running profits will be cleared and auto-alerts reset.'
+                                  )
+                                ) {
+                                  return;
+                                }
                                 onUpdateTradeStatus(trade, 'ACTIVE', undefined, false, {
                                   partialPips: undefined,
-                                })
-                              }
+                                });
+                              }}
                               title="Silently reset status back to Active and clear profit/TP1 locks without posting to Telegram — auto-alerts wait until live price hits the levels."
                               className="px-3 py-1.5 text-xs font-medium bg-[#131924] hover:bg-[#1B2434] border border-[#F59E0B]/40 text-[#F59E0B] rounded cursor-pointer whitespace-nowrap"
                             >
@@ -2815,7 +2858,16 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => applyOutcome(trade, 'ACTIVE')}
+                              onClick={() => {
+                                if (
+                                  !window.confirm(
+                                    'Are you sure you want to reset this trade back to Active status? Running profits will be cleared and auto-alerts reset.'
+                                  )
+                                ) {
+                                  return;
+                                }
+                                applyOutcome(trade, 'ACTIVE');
+                              }}
                               className="px-3 py-1.5 text-xs font-medium bg-[#1A2332] text-[#C5D0DF] rounded cursor-pointer"
                             >
                               Reset Active
@@ -2877,14 +2929,14 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
 
                           <div>
                             <label className="block text-[11px] font-medium text-[#C5D0DF] mb-1">
-                              Desk Note (included in update alert)
+                              Trade Notes (included in update alert)
                             </label>
                             <input
                               type="text"
                               maxLength={1000}
                               value={outcomeNoteInput}
                               onChange={(e) => setOutcomeNoteInput(e.target.value)}
-                              placeholder="Write a desk note for this update (leave blank to keep the setup's current desk note)..."
+                              placeholder="Write a trade note for this update (leave blank to keep the setup's current note)..."
                               className="w-full bg-[#0D1118] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs text-white placeholder-[#6E7B8F] outline-none"
                             />
                           </div>
@@ -2898,7 +2950,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                   onChange={(e) => setMoveSlToBreakeven(e.target.checked)}
                                   className="accent-[#10B981]"
                                 />
-                                <span>Move Stop Loss to Breakeven (on Running in Profit)</span>
+                                <span>Move Stop Loss to Breakeven (protect trade at entry)</span>
                               </label>
                               <label className="inline-flex items-center gap-2 text-[11px] text-[#C5D0DF] cursor-pointer">
                                 <input
@@ -3411,20 +3463,37 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-between gap-3">
-                                  <label className="inline-flex items-center gap-2 text-[11px] text-[#C5D0DF] cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={tradeForm.autoProfitMoveSlBe}
-                                      onChange={(e) =>
-                                        setTradeForm((f) => ({
-                                          ...f,
-                                          autoProfitMoveSlBe: e.target.checked,
-                                        }))
-                                      }
-                                      className="accent-[#10B981]"
-                                    />
-                                    <span>Move SL to Breakeven at profit pip</span>
-                                  </label>
+                                  <div className="flex flex-wrap items-center gap-4">
+                                    <label className="inline-flex items-center gap-2 text-[11px] text-[#C5D0DF] cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={tradeForm.autoProfitMoveSlBe}
+                                        onChange={(e) =>
+                                          setTradeForm((f) => ({
+                                            ...f,
+                                            autoProfitMoveSlBe: e.target.checked,
+                                          }))
+                                        }
+                                        className="accent-[#10B981]"
+                                      />
+                                      <span>Move SL to Breakeven at profit pip</span>
+                                    </label>
+
+                                    <label className="inline-flex items-center gap-2 text-[11px] text-[#C5D0DF] cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={tradeForm.autoTp1MoveSlBe}
+                                        onChange={(e) =>
+                                          setTradeForm((f) => ({
+                                            ...f,
+                                            autoTp1MoveSlBe: e.target.checked,
+                                          }))
+                                        }
+                                        className="accent-[#10B981]"
+                                      />
+                                      <span>Move SL to Breakeven on TP1</span>
+                                    </label>
+                                  </div>
 
                                   <div className="flex flex-wrap items-center gap-3">
                                     <label className="inline-flex items-center gap-1.5 text-xs text-[#C5D0DF] cursor-pointer">
@@ -4276,6 +4345,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                         <th className="py-2.5 px-5">Trader</th>
                         <th className="py-2.5 px-4">Email</th>
                         <th className="py-2.5 px-4">Status &amp; Access</th>
+                        <th className="py-2.5 px-4">Telegram VIP</th>
                         <th className="py-2.5 px-4">Requested</th>
                         <th className="py-2.5 px-5 text-right">Actions</th>
                       </tr>
@@ -4283,15 +4353,22 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     <tbody className="divide-y divide-[#151B25] text-xs">
                       {vipMembers.map((m) => {
                         const isExpired = Boolean(
-                          m.status === 'APPROVED' &&
-                            m.expiresAtMs &&
-                            m.expiresAtMs > 0 &&
-                            nowMs >= m.expiresAtMs
+                          m.status === 'EXPIRED' ||
+                            (m.status === 'APPROVED' &&
+                              m.expiresAtMs &&
+                              m.expiresAtMs > 0 &&
+                              nowMs >= m.expiresAtMs)
                         );
+                        const isActiveVip = m.status === 'APPROVED' && !isExpired;
                         const selectedDays = vipApprovalDuration[m.uid] ?? 30;
+                        const isEditingTg = editingVipTgUid === m.uid;
+                        const tgUserVal =
+                          vipTgUserInputs[m.uid] ?? m.telegramUsername ?? '';
+                        const tgIdVal =
+                          vipTgIdInputs[m.uid] ?? m.telegramUserId ?? '';
                         return (
-                          <tr key={m.uid} className="hover:bg-[#121722] h-14">
-                            <td className="py-2.5 px-5">
+                          <tr key={m.uid} className="hover:bg-[#121722]">
+                            <td className="py-3 px-5 align-top">
                               <div className="font-semibold text-white">
                                 {m.displayName}
                               </div>
@@ -4299,13 +4376,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 @{m.traderHandle}
                               </div>
                             </td>
-                            <td className="py-2.5 px-4 font-mono text-[#C5D0DF]">
+                            <td className="py-3 px-4 font-mono text-[#C5D0DF] align-top">
                               {m.email}
                             </td>
-                            <td className="py-2.5 px-4">
+                            <td className="py-3 px-4 align-top">
                               <div
                                 className={`font-semibold ${
-                                  m.status === 'APPROVED' && !isExpired
+                                  isActiveVip
                                     ? 'text-[#10B981]'
                                     : m.status === 'PENDING'
                                     ? 'text-[#F59E0B]'
@@ -4315,22 +4392,153 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 {isExpired ? 'EXPIRED' : m.status}
                               </div>
                               <div className="text-[11px] font-mono text-[#8B97A8]">
-                                {m.status === 'APPROVED'
+                                {isActiveVip
                                   ? m.expiresAtMs && m.expiresAtMs > 0
                                     ? `Expires ${new Date(
                                         m.expiresAtMs
                                       ).toLocaleDateString()}`
                                     : 'Lifetime access'
+                                  : isExpired
+                                  ? m.expiresAtMs && m.expiresAtMs > 0
+                                    ? `Expired ${new Date(
+                                        m.expiresAtMs
+                                      ).toLocaleDateString()}`
+                                    : 'Subscription ended'
+                                  : m.status === 'REVOKED'
+                                  ? 'Access revoked'
                                   : 'Awaiting approval'}
                                 {m.inviteCodeId ? ` · ${m.inviteCodeId}` : ''}
                               </div>
                             </td>
-                            <td className="py-2.5 px-4 font-mono tabular-nums text-[#8B97A8]">
+                            <td className="py-3 px-4 align-top">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {m.telegramUserId ? (
+                                    <span className="text-[11px] font-semibold text-[#10B981]">
+                                      TG Linked
+                                      {m.telegramUsername
+                                        ? ` · ${m.telegramUsername}`
+                                        : ` · ID ${m.telegramUserId}`}
+                                    </span>
+                                  ) : m.telegramInviteLink ? (
+                                    <span className="text-[11px] font-semibold text-[#3B82F6]">
+                                      Invite Ready
+                                      {m.telegramUsername
+                                        ? ` · ${m.telegramUsername}`
+                                        : ''}
+                                    </span>
+                                  ) : m.telegramUsername ? (
+                                    <span className="text-[11px] font-mono text-[#C5D0DF]">
+                                      {m.telegramUsername}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] text-[#6E7B8F]">
+                                      Not linked
+                                    </span>
+                                  )}
+                                  {m.telegramInviteLink && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard
+                                          ?.writeText(m.telegramInviteLink!)
+                                          .catch(() => {});
+                                        setCopiedInviteCode(m.uid);
+                                        setTimeout(
+                                          () =>
+                                            setCopiedInviteCode((c) =>
+                                              c === m.uid ? null : c
+                                            ),
+                                          1800
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#C5D0DF] rounded cursor-pointer"
+                                    >
+                                      {copiedInviteCode === m.uid ? (
+                                        <Check className="w-2.5 h-2.5 text-[#10B981]" />
+                                      ) : (
+                                        <Copy className="w-2.5 h-2.5" />
+                                      )}
+                                      {copiedInviteCode === m.uid
+                                        ? 'Copied'
+                                        : 'Invite Link'}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingVipTgUid(isEditingTg ? null : m.uid)
+                                    }
+                                    className="text-[10px] font-medium text-[#8B97A8] hover:text-white underline cursor-pointer"
+                                  >
+                                    {isEditingTg ? 'Close' : 'Edit TG'}
+                                  </button>
+                                </div>
+                                {m.telegramWelcomeSentAt && (
+                                  <div className="text-[10px] text-[#6E7B8F]">
+                                    Welcome posted to VIP channel
+                                  </div>
+                                )}
+                                {isEditingTg && (
+                                  <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      maxLength={60}
+                                      value={tgUserVal}
+                                      onChange={(e) =>
+                                        setVipTgUserInputs((prev) => ({
+                                          ...prev,
+                                          [m.uid]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="@telegram_user"
+                                      className="w-28 bg-[#090C11] border border-[#243044] rounded px-2 py-1 text-[11px] font-mono text-white placeholder-[#6E7B8F] outline-none"
+                                    />
+                                    <input
+                                      type="text"
+                                      maxLength={32}
+                                      value={tgIdVal}
+                                      onChange={(e) =>
+                                        setVipTgIdInputs((prev) => ({
+                                          ...prev,
+                                          [m.uid]: e.target.value.replace(/[^\d]/g, ''),
+                                        }))
+                                      }
+                                      placeholder="TG User ID"
+                                      className="w-24 bg-[#090C11] border border-[#243044] rounded px-2 py-1 text-[11px] font-mono text-white placeholder-[#6E7B8F] outline-none"
+                                    />
+                                    {onUpdateVipTelegramInfo && (
+                                      <button
+                                        type="button"
+                                        disabled={savingVipTgUid === m.uid}
+                                        onClick={async () => {
+                                          setSavingVipTgUid(m.uid);
+                                          try {
+                                            await onUpdateVipTelegramInfo(
+                                              m.uid,
+                                              tgUserVal,
+                                              tgIdVal
+                                            );
+                                            setEditingVipTgUid(null);
+                                          } finally {
+                                            setSavingVipTgUid(null);
+                                          }
+                                        }}
+                                        className="px-2 py-1 text-[10px] font-semibold bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-white rounded cursor-pointer"
+                                      >
+                                        {savingVipTgUid === m.uid ? '...' : 'Save'}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-[#8B97A8] align-top">
                               {new Date(m.createdAt).toLocaleDateString()}
                             </td>
-                            <td className="py-2.5 px-5 text-right">
+                            <td className="py-3 px-5 text-right align-top">
                               <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                                {(m.status !== 'APPROVED' || isExpired) && (
+                                {!isActiveVip && (
                                   <>
                                     <select
                                       value={selectedDays}
@@ -4350,7 +4558,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        onUpdateVipStatus(m.uid, 'APPROVED', selectedDays)
+                                        onUpdateVipStatus(
+                                          m.uid,
+                                          'APPROVED',
+                                          selectedDays,
+                                          tgIdVal || undefined,
+                                          tgUserVal || undefined
+                                        )
                                       }
                                       className="px-2.5 py-1 text-[11px] font-semibold bg-[#10B981] hover:bg-[#059669] text-white rounded cursor-pointer"
                                     >
@@ -4358,10 +4572,18 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                     </button>
                                   </>
                                 )}
-                                {m.status === 'APPROVED' && (
+                                {isActiveVip && (
                                   <button
                                     type="button"
-                                    onClick={() => onUpdateVipStatus(m.uid, 'REVOKED')}
+                                    onClick={() =>
+                                      onUpdateVipStatus(
+                                        m.uid,
+                                        'REVOKED',
+                                        undefined,
+                                        tgIdVal || undefined,
+                                        tgUserVal || undefined
+                                      )
+                                    }
                                     className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] border border-[#243044] text-[#EF4444] rounded cursor-pointer"
                                   >
                                     Revoke
@@ -4743,7 +4965,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-[11px] text-[#8B97A8] mb-1">Channel</label>
                   <select
@@ -4788,45 +5010,44 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     ))}
                   </select>
                 </div>
-
-                <div>
-                  <label className="block text-[11px] text-[#8B97A8] mb-1">Bias</label>
-                  <select
-                    value={postBias}
-                    onChange={(e) =>
-                      setPostBias(e.target.value as 'Bullish' | 'Bearish' | 'Neutral')
-                    }
-                    className="w-full bg-[#131924] border border-[#1E2532] rounded px-2 py-1.5 text-xs text-white outline-none"
-                  >
-                    <option value="Bullish">Bullish</option>
-                    <option value="Bearish">Bearish</option>
-                    <option value="Neutral">Neutral</option>
-                  </select>
-                </div>
               </div>
 
               <div>
-                <label className="block text-[11px] text-[#8B97A8] mb-1">Headline</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-[#8B97A8]">
+                    Schedule Send (Optional)
+                  </label>
+                  {postScheduledAt && (
+                    <button
+                      type="button"
+                      onClick={() => setPostScheduledAt('')}
+                      className="text-[10px] text-[#8B97A8] hover:text-[#EF4444] cursor-pointer"
+                    >
+                      Clear schedule
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="text"
-                  maxLength={140}
-                  value={postHeadline}
-                  onChange={(e) => setPostHeadline(e.target.value)}
-                  placeholder="London session liquidity sweep on XAU/USD..."
-                  className="w-full bg-[#131924] border border-[#1E2532] rounded px-3 py-2 text-xs text-white placeholder-[#6E7B8F] outline-none"
+                  type="datetime-local"
+                  value={postScheduledAt}
+                  onChange={(e) => setPostScheduledAt(e.target.value)}
+                  className="w-full bg-[#131924] border border-[#1E2532] rounded px-3 py-1.5 text-xs text-white outline-none"
                 />
+                <p className="text-[10px] text-[#8B97A8] mt-1">
+                  Leave blank to publish and alert immediately, or pick a future time to schedule.
+                </p>
               </div>
 
               <div>
                 <label className="block text-[11px] text-[#8B97A8] mb-1">
-                  Outlook Notes
+                  Market Outlook Description
                 </label>
                 <textarea
                   rows={4}
                   maxLength={1000}
                   value={postBody}
                   onChange={(e) => setPostBody(e.target.value)}
-                  placeholder="Share macro context, key structure levels, or invalidation zones..."
+                  placeholder="Share market outlook context, key levels, and session perspective..."
                   className="w-full bg-[#131924] border border-[#1E2532] rounded px-3 py-2 text-xs text-white placeholder-[#6E7B8F] outline-none resize-none"
                 />
               </div>
@@ -4916,6 +5137,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   ? 'Saving...'
                   : editingPostId
                   ? 'Save Market Outlook'
+                  : postScheduledAt && new Date(postScheduledAt).getTime() > Date.now()
+                  ? '📅 Schedule Market Outlook'
                   : 'Publish Market Outlook'}
               </button>
             </form>
@@ -4946,23 +5169,25 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             </span>
                           </>
                         )}
-                        <span aria-hidden="true">·</span>
-                        <span
-                          className={
-                            post.bias === 'Bullish'
-                              ? 'text-[#10B981]'
-                              : post.bias === 'Bearish'
-                              ? 'text-[#EF4444]'
-                              : 'text-[#8B97A8]'
-                          }
-                        >
-                          {post.bias}
-                        </span>
+                        {post.isScheduled && post.scheduledPublishAt && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[#F59E0B]">
+                            📅 Scheduled: {new Date(post.scheduledPublishAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{post.likes} likes</span>
                       </div>
 
                       <div className="flex items-center gap-2">
+                        {post.isScheduled && onPublishScheduledDeskPost && (
+                          <button
+                            type="button"
+                            onClick={() => onPublishScheduledDeskPost(post)}
+                            className="px-2.5 py-1 text-xs font-semibold bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#10B981]/50 text-[#10B981] rounded cursor-pointer"
+                          >
+                            Publish Now
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => loadPostIntoComposer(post)}
@@ -4973,7 +5198,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onDeleteDeskPost(post.id)}
-                          aria-label={`Delete post ${post.headline}`}
+                          aria-label={`Delete post for ${post.symbol}`}
                           className="p-1.5 text-[#6E7B8F] hover:text-[#EF4444] bg-[#131924] border border-[#1E2532] rounded cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -4981,7 +5206,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       </div>
                     </div>
 
-                    <h3 className="text-sm font-semibold text-white">{post.headline}</h3>
                     <p className="text-xs leading-relaxed text-[#A8B4C4] whitespace-pre-wrap">
                       {post.body}
                     </p>

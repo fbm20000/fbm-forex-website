@@ -19,6 +19,7 @@ import {
   NotebookPen,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -51,13 +52,15 @@ interface SharedTradesViewProps {
   isSignedIn: boolean;
   vipStatus: VipStatus | null;
   vipExpiresAtMs?: number | null;
+  vipInviteLink?: string | null;
+  vipTelegramUsername?: string | null;
   nowMs?: number;
   externalFilterTab?: TradeFilterTab | null;
   journalEntries?: Record<string, TraderJournalEntry>;
   liveQuotes?: Record<string, LiveMarketQuote>;
   tradeTimelines?: Record<string, TradeTimelineEvent[]>;
   onSubscribeTimeline?: (tradeId: string) => () => void;
-  onRequestVipAccess: () => Promise<void>;
+  onRequestVipAccess: (telegramUsername?: string) => Promise<void>;
   onRedeemVipCode?: (code: string) => Promise<void>;
   onToggleSaveTrade?: (trade: SharedTrade) => Promise<void>;
   onSaveJournalEntry?: (
@@ -99,6 +102,8 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   isSignedIn,
   vipStatus,
   vipExpiresAtMs = null,
+  vipInviteLink = null,
+  vipTelegramUsername = null,
   nowMs,
   externalFilterTab = null,
   journalEntries = {},
@@ -195,11 +200,17 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
 
   const currentTimeMs = nowMs ?? Date.now();
   const isVipExpired = Boolean(
-    vipStatus === 'APPROVED' &&
-      vipExpiresAtMs &&
-      vipExpiresAtMs > 0 &&
-      currentTimeMs >= vipExpiresAtMs
+    vipStatus === 'EXPIRED' ||
+      (vipStatus === 'APPROVED' &&
+        vipExpiresAtMs &&
+        vipExpiresAtMs > 0 &&
+        currentTimeMs >= vipExpiresAtMs)
   );
+  const isVipActive = vipStatus === 'APPROVED' && !isVipExpired;
+  const vipDaysRemaining =
+    isVipActive && vipExpiresAtMs && vipExpiresAtMs > 0
+      ? Math.max(1, Math.ceil((vipExpiresAtMs - currentTimeMs) / 86_400_000))
+      : null;
 
   const savedCount = useMemo(
     () =>
@@ -527,6 +538,73 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
           </div>
         )}
 
+        {/* VIP Welcome / Telegram Channel Join Banner or Expiration Notice */}
+        {isSignedIn && !isAdmin && isVipActive && (
+          <div className="border border-[#10B981]/35 bg-[#0C1615] rounded-lg px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <ShieldCheck
+                className="w-5 h-5 text-[#10B981] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-white">
+                    VIP Membership Active
+                  </span>
+                  <span className="text-[11px] font-mono font-semibold text-[#10B981]">
+                    {vipExpiresAtMs && vipExpiresAtMs > 0
+                      ? `${vipDaysRemaining} day${
+                          vipDaysRemaining === 1 ? '' : 's'
+                        } left · Expires ${new Date(
+                          vipExpiresAtMs
+                        ).toLocaleDateString()}`
+                      : 'Lifetime Access'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#A8B4C4]">
+                  {vipInviteLink
+                    ? `All VIP setups are unlocked on the website. Tap the button to join our private VIP Telegram channel${
+                        vipTelegramUsername ? ` (${vipTelegramUsername})` : ''
+                      }.`
+                    : 'All VIP setups, exact entries, stop-loss levels, and take-profit targets are unlocked for your account.'}
+                </p>
+              </div>
+            </div>
+            {vipInviteLink && (
+              <a
+                href={vipInviteLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold bg-[#10B981] hover:bg-[#059669] text-[#04130D] rounded-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                Join VIP Telegram Channel
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {isSignedIn && !isAdmin && isVipExpired && (
+          <div className="border border-[#F59E0B]/35 bg-[#15120C] rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-[#F59E0B]">
+                VIP Subscription Expired
+              </div>
+              <p className="text-xs text-[#C5D0DF]">
+                Your VIP period has ended and access to VIP setups and the VIP Telegram channel has been removed. Redeem a new invite code or contact the owner to renew.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenAuth('login')}
+              className="px-3.5 py-1.5 text-xs font-semibold bg-[#F59E0B] hover:bg-[#D97706] text-[#090C11] rounded-md transition-colors whitespace-nowrap cursor-pointer self-start sm:self-auto"
+            >
+              Redeem Invite Code
+            </button>
+          </div>
+        )}
+
         {/* Personal Journal Summary Banner on Saved Tab */}
         {filter === 'SAVED' && isSignedIn && journalSummary.savedCount > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#1E2532]">
@@ -758,7 +836,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                           </span>
                         )}
                         {(trade.telegramReactionCount ?? 0) > 0 && (
-                          <span className="inline-flex items-center gap-1 font-mono tabular-nums text-[#C5D0DF]">
+                          <span className="inline-flex items-center gap-1 text-[#C5D0DF]">
                             <Send className="w-3 h-3 text-[#38BDF8]" aria-hidden="true" />
                             {trade.telegramReactionSummary || trade.telegramReactionCount}
                           </span>
@@ -1452,7 +1530,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#101826] border border-[#1E2B3E] text-[11px] font-medium text-[#C5D0DF]"
                         >
                           <Send className="w-3 h-3 text-[#38BDF8]" aria-hidden="true" />
-                          <span className="font-mono tabular-nums">
+                          <span>
                             {trade.telegramReactionSummary || trade.telegramReactionCount}
                           </span>
                         </span>

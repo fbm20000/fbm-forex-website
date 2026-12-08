@@ -94,7 +94,7 @@ service cloud.firestore {
           'setupType', 'notes', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
           'likesCount', 'copiedCount', 'resultPips', 'partialPips', 'timelineCount',
           'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled', 'autoProfitPips',
-          'autoProfitMoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled', 'autoNearTpBufferPips',
+          'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled', 'autoNearTpBufferPips',
           'telegramMessageRefs', 'telegramReactionCount', 'telegramReactionSummary',
           'createdAt', 'updatedAt'
         ])
@@ -128,6 +128,7 @@ service cloud.firestore {
         && (!('autoProfitAlertEnabled' in data) || data.autoProfitAlertEnabled is bool)
         && (!('autoProfitPips' in data) || (data.autoProfitPips is number && data.autoProfitPips > 0 && data.autoProfitPips <= 10000))
         && (!('autoProfitMoveSlBe' in data) || data.autoProfitMoveSlBe is bool)
+        && (!('autoTp1MoveSlBe' in data) || data.autoTp1MoveSlBe is bool)
         && (!('autoNearTp1Enabled' in data) || data.autoNearTp1Enabled is bool)
         && (!('autoNearTp2Enabled' in data) || data.autoNearTp2Enabled is bool)
         && (!('autoNearTpBufferPips' in data) || (data.autoNearTpBufferPips is number && data.autoNearTpBufferPips > 0 && data.autoNearTpBufferPips <= 5000))
@@ -188,17 +189,21 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'traderHandle', 'status', 'requestNote',
-          'expiresAtMs', 'inviteCodeId', 'createdAt', 'updatedAt'
+          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId', 'telegramInviteLink', 'telegramWelcomeSentAt', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
         && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
         && data.traderHandle is string && data.traderHandle.size() >= 2 && data.traderHandle.size() <= 40
-        && data.status in ['PENDING', 'APPROVED', 'REVOKED']
+        && data.status in ['PENDING', 'APPROVED', 'REVOKED', 'EXPIRED']
         && (!('requestNote' in data) || (data.requestNote is string && data.requestNote.size() <= 300))
         && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0))
         && (!('inviteCodeId' in data) || (data.inviteCodeId is string && data.inviteCodeId.matches('^[A-Z0-9_\\-]{4,32}$')))
+        && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 60))
+        && (!('telegramUserId' in data) || (data.telegramUserId is string && data.telegramUserId.size() <= 32))
+        && (!('telegramInviteLink' in data) || (data.telegramInviteLink is string && data.telegramInviteLink.size() <= 200))
+        && (!('telegramWelcomeSentAt' in data) || (data.telegramWelcomeSentAt is number && data.telegramWelcomeSentAt >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -308,21 +313,27 @@ service cloud.firestore {
     function isValidDeskPost(data, postId) {
       return data.keys().hasAll([
           'id', 'authorId', 'channelPlatform', 'symbol',
-          'headline', 'body', 'bias', 'likesCount', 'createdAt', 'updatedAt'
+          'body', 'likesCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'authorId', 'channelPlatform', 'symbol', 'timeframe',
-          'headline', 'body', 'bias', 'imageUrl', 'likesCount', 'createdAt', 'updatedAt'
+          'headline', 'body', 'bias', 'imageUrl', 'scheduledPublishAt',
+          'isScheduled', 'notifyTelegram', 'telegramTarget',
+          'likesCount', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == postId && isValidId(data.id)
         && data.authorId is string && isValidId(data.authorId)
         && data.channelPlatform in ['Telegram', 'YouTube', 'X', 'Instagram', 'TradingView', 'Discord']
         && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
         && (!('timeframe' in data) || data.timeframe in ['5m', '15m', '30m', '1H', '4H', '1D', '1W'])
-        && data.headline is string && data.headline.size() >= 3 && data.headline.size() <= 140
+        && (!('headline' in data) || (data.headline is string && data.headline.size() <= 140))
         && data.body is string && data.body.size() >= 3 && data.body.size() <= 1000
-        && data.bias in ['Bullish', 'Bearish', 'Neutral']
+        && (!('bias' in data) || data.bias in ['Bullish', 'Bearish', 'Neutral'])
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*')))
+        && (!('scheduledPublishAt' in data) || (data.scheduledPublishAt is number && data.scheduledPublishAt > 0))
+        && (!('isScheduled' in data) || data.isScheduled is bool)
+        && (!('notifyTelegram' in data) || data.notifyTelegram is bool)
+        && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
         && data.likesCount is number && data.likesCount >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -592,7 +603,7 @@ service cloud.firestore {
               'status', 'resultPips', 'partialPips', 'notes', 'entryPrice', 'stopLoss', 'tp1', 'tp2',
               'riskPct', 'setupType', 'orderType', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
               'timelineCount', 'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled',
-              'autoProfitPips', 'autoProfitMoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled',
+              'autoProfitPips', 'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled',
               'autoNearTpBufferPips', 'telegramMessageRefs', 'telegramReactionCount',
               'telegramReactionSummary', 'updatedAt'
             ])
@@ -693,6 +704,14 @@ service cloud.firestore {
             && incoming().status == 'APPROVED'
             && isRedeemingValidInvite(incoming(), userId)
           )
+          || (
+            isOwner(userId)
+            && incoming().status == 'EXPIRED'
+            && existing().status == 'APPROVED'
+            && existing().expiresAtMs > 0
+            && request.time.toMillis() >= existing().expiresAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
         );
       allow delete: if isAdmin() && isValidId(userId);
     }
@@ -778,7 +797,7 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['channelPlatform', 'symbol', 'timeframe', 'headline', 'body', 'bias', 'imageUrl', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['channelPlatform', 'symbol', 'timeframe', 'headline', 'body', 'bias', 'imageUrl', 'scheduledPublishAt', 'isScheduled', 'notifyTelegram', 'telegramTarget', 'updatedAt'])
           )
           ||
           (

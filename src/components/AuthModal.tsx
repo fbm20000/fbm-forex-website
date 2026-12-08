@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import {
+  ArrowUpRight,
   Bookmark,
   CheckCircle2,
   KeyRound,
   Lock,
   LogOut,
+  Send,
   ShieldCheck,
   User,
   X,
@@ -19,13 +21,15 @@ interface AuthModalProps {
   profile: UserProfile | null;
   vipStatus: VipStatus | null;
   vipExpiresAtMs?: number | null;
+  vipInviteLink?: string | null;
+  vipTelegramUsername?: string | null;
   nowMs?: number;
   authLoading: boolean;
   authError: string | null;
   onClose: () => void;
   onGoogleSignIn: () => Promise<void>;
   onUpdateHandle: (displayName: string, traderHandle: string) => Promise<void>;
-  onRequestVipAccess: () => Promise<void>;
+  onRequestVipAccess: (telegramUsername?: string) => Promise<void>;
   onRedeemVipCode: (code: string) => Promise<void>;
   onOpenJournal?: () => void;
   onSignOut: () => Promise<void>;
@@ -39,6 +43,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   profile,
   vipStatus,
   vipExpiresAtMs = null,
+  vipInviteLink = null,
+  vipTelegramUsername = null,
   nowMs,
   authLoading,
   authError,
@@ -53,6 +59,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
   const [traderHandle, setTraderHandle] = useState(profile?.traderHandle ?? '');
+  const [telegramUsernameInput, setTelegramUsernameInput] = useState(
+    vipTelegramUsername ?? ''
+  );
   const [inviteCode, setInviteCode] = useState('');
   const [redeemingCode, setRedeemingCode] = useState(false);
   const [requestingVip, setRequestingVip] = useState(false);
@@ -75,22 +84,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [profile]);
 
+  React.useEffect(() => {
+    if (vipTelegramUsername) {
+      setTelegramUsernameInput(vipTelegramUsername);
+    }
+  }, [vipTelegramUsername]);
+
   if (!isOpen) return null;
 
   const currentNow = nowMs ?? Date.now();
   const isVipExpired = Boolean(
-    vipStatus === 'APPROVED' &&
-      vipExpiresAtMs &&
-      vipExpiresAtMs > 0 &&
-      currentNow >= vipExpiresAtMs
+    vipStatus === 'EXPIRED' ||
+      (vipStatus === 'APPROVED' &&
+        vipExpiresAtMs &&
+        vipExpiresAtMs > 0 &&
+        currentNow >= vipExpiresAtMs)
   );
   const isVipActive = vipStatus === 'APPROVED' && !isVipExpired;
+  const vipDaysRemaining =
+    isVipActive && vipExpiresAtMs && vipExpiresAtMs > 0
+      ? Math.max(1, Math.ceil((vipExpiresAtMs - currentNow) / 86_400_000))
+      : null;
 
   const vipStatusLabel = isAdmin
     ? 'Owner Authority (Full Access)'
     : isVipActive
     ? vipExpiresAtMs && vipExpiresAtMs > 0
-      ? `Approved · Expires ${new Date(vipExpiresAtMs).toLocaleDateString()}`
+      ? `Approved · ${vipDaysRemaining}d left (${new Date(
+          vipExpiresAtMs
+        ).toLocaleDateString()})`
       : 'Approved · Lifetime Access'
     : isVipExpired
     ? 'VIP Access Expired'
@@ -132,10 +154,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setVipFeedback(null);
     setRequestingVip(true);
     try {
-      await onRequestVipAccess();
+      await onRequestVipAccess(telegramUsernameInput);
       setVipFeedback({
         type: 'ok',
-        text: 'VIP access request sent to the fbm forex owner.',
+        text:
+          vipStatus === null
+            ? 'VIP access request sent to the fbm forex owner.'
+            : 'Redeem an invite code or contact the owner to renew VIP access.',
       });
     } catch (err) {
       setVipFeedback({
@@ -293,21 +318,70 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </span>
               </div>
 
+              {!isAdmin && isVipActive && (
+                <div className="space-y-2 pt-0.5">
+                  <p className="text-[11px] leading-relaxed text-[#A8B4C4]">
+                    Welcome to VIP! Your website access{' '}
+                    {vipExpiresAtMs && vipExpiresAtMs > 0
+                      ? `expires on ${new Date(
+                          vipExpiresAtMs
+                        ).toLocaleDateString()} (${vipDaysRemaining} day${
+                          vipDaysRemaining === 1 ? '' : 's'
+                        } left)`
+                      : 'is lifetime'}
+                    .
+                  </p>
+                  {vipInviteLink && (
+                    <a
+                      href={vipInviteLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full py-2 px-3 inline-flex items-center justify-center gap-2 text-xs font-semibold bg-[#10B981] hover:bg-[#059669] text-[#04130D] rounded-md transition-colors"
+                    >
+                      <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                      Join VIP Telegram Channel
+                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
+
               {!isAdmin && !isVipActive && (
                 <>
-                  {(!vipStatus || vipStatus === 'REVOKED' || isVipExpired) && (
-                    <button
-                      type="button"
-                      disabled={requestingVip}
-                      onClick={handleRequestVip}
-                      className="w-full py-2 px-3 text-xs font-semibold bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-60 text-[#090C11] rounded-md transition-colors cursor-pointer"
-                    >
-                      {requestingVip
-                        ? 'Sending VIP Request...'
-                        : isVipExpired
-                        ? 'Request VIP Renewal'
-                        : 'Request VIP Access Approval'}
-                    </button>
+                  {!vipStatus && (
+                    <div className="space-y-2">
+                      <div>
+                        <label className="block text-[11px] text-[#8B97A8] mb-1">
+                          Telegram @username (for VIP channel welcome &amp; auto-sync)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={telegramUsernameInput}
+                          onChange={(e) => setTelegramUsernameInput(e.target.value)}
+                          placeholder="@your_telegram_handle"
+                          className="w-full bg-[#090C11] border border-[#1E2532] focus:border-[#3B82F6] rounded px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#6E7B8F] outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={requestingVip}
+                        onClick={handleRequestVip}
+                        className="w-full py-2 px-3 text-xs font-semibold bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-60 text-[#090C11] rounded-md transition-colors cursor-pointer"
+                      >
+                        {requestingVip
+                          ? 'Sending VIP Request...'
+                          : 'Request VIP Access Approval'}
+                      </button>
+                    </div>
+                  )}
+
+                  {(vipStatus === 'REVOKED' || isVipExpired) && (
+                    <p className="text-[11px] leading-relaxed text-[#A8B4C4]">
+                      {isVipExpired
+                        ? 'Your VIP subscription expired. Redeem a new invite code below or ask the owner to renew your access.'
+                        : 'Your VIP access was revoked. Redeem a valid invite code below or contact the owner.'}
+                    </p>
                   )}
 
                   <form onSubmit={handleRedeemSubmit} className="space-y-2 pt-1">

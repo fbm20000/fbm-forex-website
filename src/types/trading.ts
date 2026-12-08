@@ -28,7 +28,7 @@ export type SocialPlatform =
   | 'TradingView'
   | 'Discord';
 
-export type VipStatus = 'PENDING' | 'APPROVED' | 'REVOKED';
+export type VipStatus = 'PENDING' | 'APPROVED' | 'REVOKED' | 'EXPIRED';
 
 export type EventCurrency =
   | 'USD'
@@ -82,6 +82,7 @@ export interface SharedTrade {
   autoProfitAlertEnabled?: boolean;
   autoProfitPips?: number;
   autoProfitMoveSlBe?: boolean;
+  autoTp1MoveSlBe?: boolean;
   autoNearTp1Enabled?: boolean;
   autoNearTp2Enabled?: boolean;
   autoNearTpBufferPips?: number;
@@ -146,6 +147,10 @@ export interface VipMember {
   requestNote?: string;
   expiresAtMs?: number;
   inviteCodeId?: string;
+  telegramUsername?: string;
+  telegramUserId?: string;
+  telegramInviteLink?: string;
+  telegramWelcomeSentAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -220,15 +225,19 @@ export interface CommunityPost {
   channelPlatform: SocialPlatform;
   symbol: string;
   timeframe?: OutlookTimeframe;
-  headline: string;
+  headline?: string;
   body: string;
   timestamp: number;
   updatedAt: number;
   likes: number;
   liked: boolean;
-  bias: 'Bullish' | 'Bearish' | 'Neutral';
+  bias?: 'Bullish' | 'Bearish' | 'Neutral';
   imageUrl?: string;
   isSeedPreview?: boolean;
+  scheduledPublishAt?: number;
+  isScheduled?: boolean;
+  notifyTelegram?: boolean;
+  telegramTarget?: TelegramTargetChannel;
 }
 
 export type DeskPost = CommunityPost;

@@ -54,6 +54,7 @@ interface ShareTradeModalProps {
     autoProfitAlertEnabled?: boolean;
     autoProfitPips?: number;
     autoProfitMoveSlBe?: boolean;
+    autoTp1MoveSlBe?: boolean;
     autoNearTp1Enabled?: boolean;
     autoNearTp2Enabled?: boolean;
     autoNearTpBufferPips?: number;
@@ -94,6 +95,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
   const [autoProfitPipsInput, setAutoProfitPipsInput] = useState('30');
   const [profitPipsTouched, setProfitPipsTouched] = useState(false);
   const [autoProfitMoveSlBe, setAutoProfitMoveSlBe] = useState(false);
+  const [autoTp1MoveSlBe, setAutoTp1MoveSlBe] = useState(true);
   const [autoNearTp1Enabled, setAutoNearTp1Enabled] = useState(true);
   const [autoNearTp2Enabled, setAutoNearTp2Enabled] = useState(true);
   const [autoNearTpBufferInput, setAutoNearTpBufferInput] = useState('8');
@@ -385,6 +387,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
         autoProfitAlertEnabled: Boolean(cleanProfitPips),
         ...(cleanProfitPips !== undefined ? { autoProfitPips: cleanProfitPips } : {}),
         autoProfitMoveSlBe: Boolean(cleanProfitPips && autoProfitMoveSlBe),
+        autoTp1MoveSlBe,
         autoNearTp1Enabled: Boolean(cleanTp1 && autoNearTp1Enabled),
         autoNearTp2Enabled: Boolean(cleanTp2 && autoNearTp2Enabled),
         ...(cleanNearBuffer !== undefined ? { autoNearTpBufferPips: cleanNearBuffer } : {}),
@@ -1003,6 +1006,18 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     {pipsSummary.unitSuffix === 'pts' ? 'pts' : 'p'})
                   </button>
                 </div>
+              </div>
+
+              <div className="pl-5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <label className="flex items-center gap-2 text-[#C5D0DF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoTp1MoveSlBe}
+                    onChange={(e) => setAutoTp1MoveSlBe(e.target.checked)}
+                    className="accent-[#10B981]"
+                  />
+                  <span>Move SL to Breakeven on TP1</span>
+                </label>
               </div>
 
               {(autoProfitAlertEnabled || profitTriggerPrice) && (

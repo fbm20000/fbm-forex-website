@@ -115,7 +115,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       showTargetPrice && input.movedToBreakeven
         ? '🛡 Stop Loss is protected at breakeven.'
         : '',
-      notes ? `📝 <b>Desk Note:</b>\n${escapeTelegramHtml(notes)}` : '',
+      notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
     ].filter(Boolean);
 
     const plainSections = [
@@ -124,7 +124,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       showTargetPrice && input.movedToBreakeven
         ? 'Stop Loss is protected at breakeven.'
         : '',
-      notes ? `Desk Note:\n${notes}` : '',
+      notes ? `Analyst Notes:\n${notes}` : '',
     ].filter(Boolean);
 
     htmlText = htmlSections.join('\n\n');
@@ -196,7 +196,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ? '🛡 Stop Loss moved to breakeven.'
         : '',
       pipsLineHtml,
-      notes ? `📝 <b>Desk Note:</b>\n${escapeTelegramHtml(notes)}` : '',
+      notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
     ].filter(Boolean);
 
     const plainSections = [
@@ -206,7 +206,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ? 'Stop Loss moved to breakeven.'
         : '',
       pipsLinePlain,
-      notes ? `Desk Note:\n${notes}` : '',
+      notes ? `Analyst Notes:\n${notes}` : '',
     ].filter(Boolean);
 
     htmlText = htmlSections.join('\n\n');
@@ -292,7 +292,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ]
           .filter(Boolean)
           .join('\n'),
-        notes ? `📝 <b>Desk Note:</b>\n${escapeTelegramHtml(notes)}` : '',
+        notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
         '🔒 <i>Exact Entry, Stop Loss, and Take Profit levels are unlocked for approved VIP members on the fbm forex website.</i>',
       ].filter(Boolean);
 
@@ -307,7 +307,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ]
           .filter(Boolean)
           .join('\n'),
-        notes ? `Desk Note:\n${notes}` : '',
+        notes ? `Analyst Notes:\n${notes}` : '',
         'Exact Entry, Stop Loss, and Take Profit levels are unlocked for approved VIP members on the fbm forex website.',
       ].filter(Boolean);
 
@@ -340,14 +340,14 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         `${badge} <b>FBM FOREX — ${vipHeaderTag}${escapeTelegramHtml(statusTitle)}</b>`,
         statusSentenceHtml,
         htmlDetails,
-        notes ? `📝 <b>Desk Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
+        notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
       ].filter(Boolean);
 
       const plainSections = [
         `FBM FOREX — ${vipHeaderTag}${statusTitle}`,
         statusSentencePlain,
         plainDetails,
-        notes ? `Desk Notes:\n${notes}` : '',
+        notes ? `Analyst Notes:\n${notes}` : '',
       ].filter(Boolean);
 
       htmlText = htmlSections.join('\n\n');
@@ -419,14 +419,14 @@ export function buildFormattedRecapAlert(input: RecapAlertInput): {
     `📊 <b>FBM FOREX — ${escapeTelegramHtml(periodTitle)} RECAP</b>`,
     `Here is our verified desk performance summary for the <b>${escapeTelegramHtml(input.periodLabel.toLowerCase())}</b>:`,
     htmlStats,
-    note ? `📝 <b>Desk Note:</b>\n${escapeTelegramHtml(note)}` : '',
+    note ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(note)}` : '',
   ].filter(Boolean);
 
   const plainSections = [
     `FBM FOREX — ${periodTitle} RECAP`,
     `Here is our verified desk performance summary for the ${input.periodLabel.toLowerCase()}:`,
     plainStats,
-    note ? `Desk Note:\n${note}` : '',
+    note ? `Analyst Notes:\n${note}` : '',
   ].filter(Boolean);
 
   let htmlText = htmlSections.join('\n\n');

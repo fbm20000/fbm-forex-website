@@ -193,6 +193,12 @@ export default function App() {
   const [vipPayloads, setVipPayloads] = useState<Record<string, VipPayload>>({});
   const [vipStatus, setVipStatus] = useState<VipStatus | null>(null);
   const [vipExpiresAtMs, setVipExpiresAtMs] = useState<number | null>(null);
+  const [vipInviteLink, setVipInviteLink] = useState<string | null>(null);
+  const [vipTelegramUsername, setVipTelegramUsername] = useState<string | null>(
+    null
+  );
+  const vipExpireSweepLockRef = useRef<Set<string>>(new Set());
+  const syncedTgMemberIdsRef = useRef<Set<string>>(new Set());
 
   const [likedTradeIds, setLikedTradeIds] = useState<Set<string>>(new Set());
   const [firestoreChannels, setFirestoreChannels] = useState<SocialChannel[]>([]);
@@ -266,6 +272,9 @@ export default function App() {
   const syncedTgReactionSigRef = useRef<Record<string, string>>({});
   const firestoreTradesRef = useRef<SharedTrade[]>([]);
   firestoreTradesRef.current = firestoreTrades;
+  const vipMembersRef = useRef<VipMember[]>([]);
+  vipMembersRef.current = vipMembers;
+  const isAdminRef = useRef(false);
 
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [ownerStudioTab, setOwnerStudioTab] = useState<StudioTab>('trades');
@@ -465,6 +474,7 @@ export default function App() {
   const isAdmin = Boolean(
     firebaseUser?.emailVerified && firebaseUser.email === ADMIN_EMAIL
   );
+  isAdminRef.current = isAdmin;
 
   // Automatically route owner into Owner Studio on admin sign-in, and force public view otherwise
   useEffect(() => {
@@ -819,10 +829,17 @@ export default function App() {
             channelPlatform: data.channelPlatform as SocialPlatform,
             symbol: String(data.symbol),
             timeframe,
-            headline: String(data.headline),
+            headline: typeof data.headline === 'string' ? data.headline : undefined,
             body: String(data.body),
             bias: data.bias as CommunityPost['bias'],
             imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
+            scheduledPublishAt:
+              typeof data.scheduledPublishAt === 'number'
+                ? data.scheduledPublishAt
+                : undefined,
+            isScheduled: Boolean(data.isScheduled),
+            notifyTelegram: data.notifyTelegram !== false,
+            telegramTarget: data.telegramTarget as TelegramTargetChannel | undefined,
             likes: Number(data.likesCount ?? 0),
             liked: false,
             timestamp: toMillis(data.createdAt),
@@ -1063,7 +1080,13 @@ export default function App() {
 
   // 5. Authenticated User Followed Channels + Single-Doc VIP Status Listener
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !firebaseUser) {
+      setVipStatus(null);
+      setVipExpiresAtMs(null);
+      setVipInviteLink(null);
+      setVipTelegramUsername(null);
+      return;
+    }
 
     const followsPath = `userProfiles/${firebaseUser.uid}/follows`;
     const unsubFollows = onSnapshot(
@@ -1089,9 +1112,22 @@ export default function App() {
           setVipExpiresAtMs(
             typeof d.expiresAtMs === 'number' ? d.expiresAtMs : null
           );
+          setVipInviteLink(
+            typeof d.telegramInviteLink === 'string' &&
+              d.telegramInviteLink.trim()
+              ? d.telegramInviteLink.trim()
+              : null
+          );
+          setVipTelegramUsername(
+            typeof d.telegramUsername === 'string' && d.telegramUsername.trim()
+              ? d.telegramUsername.trim()
+              : null
+          );
         } else {
           setVipStatus(null);
           setVipExpiresAtMs(null);
+          setVipInviteLink(null);
+          setVipTelegramUsername(null);
         }
       },
       (err) => {
@@ -1145,6 +1181,29 @@ export default function App() {
     vipStatus === 'APPROVED' &&
       (!vipExpiresAtMs || vipExpiresAtMs === 0 || nowMs < vipExpiresAtMs)
   );
+
+  // 5a. Auto-transition expired VIP member doc to EXPIRED on website
+  useEffect(() => {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      vipStatus !== 'APPROVED' ||
+      !vipExpiresAtMs ||
+      vipExpiresAtMs <= 0 ||
+      nowMs < vipExpiresAtMs + 5000
+    ) {
+      return;
+    }
+    const lockKey = `self_exp_${firebaseUser.uid}_${vipExpiresAtMs}`;
+    if (vipExpireSweepLockRef.current.has(lockKey)) return;
+    vipExpireSweepLockRef.current.add(lockKey);
+    void updateDoc(doc(db, 'vipMembers', firebaseUser.uid), {
+      status: 'EXPIRED',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-blocking; owner sweep will also mark EXPIRED
+    });
+  }, [authReady, firebaseUser, vipStatus, vipExpiresAtMs, nowMs]);
 
   // 5b. Fetch VIP Payloads strictly for Owner or Active Approved VIP Members
   useEffect(() => {
@@ -1430,6 +1489,22 @@ export default function App() {
               typeof data.expiresAtMs === 'number' ? data.expiresAtMs : undefined,
             inviteCodeId:
               typeof data.inviteCodeId === 'string' ? data.inviteCodeId : undefined,
+            telegramUsername:
+              typeof data.telegramUsername === 'string'
+                ? data.telegramUsername
+                : undefined,
+            telegramUserId:
+              typeof data.telegramUserId === 'string'
+                ? data.telegramUserId
+                : undefined,
+            telegramInviteLink:
+              typeof data.telegramInviteLink === 'string'
+                ? data.telegramInviteLink
+                : undefined,
+            telegramWelcomeSentAt:
+              typeof data.telegramWelcomeSentAt === 'number'
+                ? data.telegramWelcomeSentAt
+                : undefined,
             createdAt: toMillis(data.createdAt),
             updatedAt: toMillis(data.updatedAt),
           };
@@ -1638,6 +1713,13 @@ export default function App() {
         mode?: string;
         lastPolledAt?: number;
         error?: string | null;
+        vipJoinedMembers?: Array<{
+          userId: number;
+          username?: string;
+          inviteLink?: string;
+          chatId: number | string;
+          joinedAt: number;
+        }>;
         reactionsByRef?: Record<
           string,
           {
@@ -1668,6 +1750,55 @@ export default function App() {
           }
           return next;
         });
+      }
+
+      if (
+        isAdminRef.current &&
+        Array.isArray(data.vipJoinedMembers) &&
+        data.vipJoinedMembers.length > 0
+      ) {
+        for (const rec of data.vipJoinedMembers) {
+          if (!rec || typeof rec.userId !== 'number') continue;
+          const tgIdStr = String(rec.userId);
+          const cleanRecUsername =
+            typeof rec.username === 'string'
+              ? rec.username.trim().replace(/^@+/, '').toLowerCase()
+              : '';
+          const matchedMember = vipMembersRef.current.find((m) => {
+            if (m.telegramUserId) return false;
+            if (
+              rec.inviteLink &&
+              m.telegramInviteLink &&
+              m.telegramInviteLink === rec.inviteLink
+            ) {
+              return true;
+            }
+            if (
+              cleanRecUsername &&
+              m.telegramUsername &&
+              m.telegramUsername.trim().replace(/^@+/, '').toLowerCase() ===
+                cleanRecUsername
+            ) {
+              return true;
+            }
+            return false;
+          });
+          if (matchedMember) {
+            const syncKey = `${matchedMember.uid}:${tgIdStr}`;
+            if (!syncedTgMemberIdsRef.current.has(syncKey)) {
+              syncedTgMemberIdsRef.current.add(syncKey);
+              void updateDoc(doc(db, 'vipMembers', matchedMember.uid), {
+                telegramUserId: tgIdStr.slice(0, 32),
+                ...(!matchedMember.telegramUsername && cleanRecUsername
+                  ? { telegramUsername: `@${cleanRecUsername}`.slice(0, 60) }
+                  : {}),
+                updatedAt: serverTimestamp(),
+              }).catch(() => {
+                syncedTgMemberIdsRef.current.delete(syncKey);
+              });
+            }
+          }
+        }
       }
     } catch {
       // Non-blocking Telegram reaction sync
@@ -1771,39 +1902,8 @@ export default function App() {
     });
   }, [firestoreTrades, vipPayloads, isAdmin, isEffectiveVip, likedTradeIds, telegramReactionsMap]);
 
-  // Persist changed live Telegram reaction counts to Firestore when Owner tab is active
-  useEffect(() => {
-    if (!authReady || !isAdmin || !firebaseUser) return;
-    const rawById = new Map<string, SharedTrade>();
-    for (const raw of firestoreTrades) {
-      rawById.set(raw.id, raw);
-    }
-
-    for (const resolved of resolvedFirestoreTrades) {
-      if (!(resolved.telegramMessageRefs?.length)) continue;
-      const hasLive = resolved.telegramMessageRefs.some((r) => Boolean(telegramReactionsMap[r]));
-      if (!hasLive) continue;
-      const nextCount = resolved.telegramReactionCount ?? 0;
-      const nextSummary = resolved.telegramReactionSummary ?? '';
-      const raw = rawById.get(resolved.id);
-      if (!raw) continue;
-      const rawCount = raw.telegramReactionCount ?? 0;
-      const rawSummary = raw.telegramReactionSummary ?? '';
-      if (nextCount === rawCount && nextSummary === rawSummary) continue;
-
-      const sig = `${nextCount}|${nextSummary}`;
-      if (syncedTgReactionSigRef.current[resolved.id] === sig) continue;
-      syncedTgReactionSigRef.current[resolved.id] = sig;
-
-      void updateDoc(doc(db, 'sharedTrades', resolved.id), {
-        telegramReactionCount: nextCount,
-        telegramReactionSummary: nextSummary,
-        updatedAt: serverTimestamp(),
-      }).catch(() => {
-        delete syncedTgReactionSigRef.current[resolved.id];
-      });
-    }
-  }, [authReady, isAdmin, firebaseUser, firestoreTrades, resolvedFirestoreTrades, telegramReactionsMap]);
+  // Live Telegram reactions are dynamically merged into resolvedFirestoreTrades
+  // avoiding runaway Firestore updateDoc loops that cause emoji reactions to flicker.
 
   const displayedTrades = resolvedFirestoreTrades;
 
@@ -2156,7 +2256,7 @@ export default function App() {
     }
   };
 
-  const handleRequestVipAccess = async () => {
+  const handleRequestVipAccess = async (rawTelegramUsername?: string) => {
     if (!firebaseUser || !profile) {
       handleOpenAuth('signup');
       return;
@@ -2176,6 +2276,11 @@ export default function App() {
       return;
     }
 
+    const cleanTgHandle = (rawTelegramUsername ?? '')
+      .trim()
+      .replace(/^@+/, '')
+      .slice(0, 58);
+
     const path = `vipMembers/${firebaseUser.uid}`;
     try {
       await setDoc(doc(db, 'vipMembers', firebaseUser.uid), {
@@ -2183,6 +2288,9 @@ export default function App() {
         email: firebaseUser.email.slice(0, 160),
         displayName: profile.displayName.slice(0, 60),
         traderHandle: profile.traderHandle.slice(0, 40),
+        ...(cleanTgHandle
+          ? { telegramUsername: `@${cleanTgHandle}`.slice(0, 60) }
+          : {}),
         status: 'PENDING',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -2285,6 +2393,9 @@ export default function App() {
       telegramError?: string;
       vipTelegramError?: string;
       emailError?: string;
+      telegramInviteLink?: string;
+      telegramKicked?: boolean;
+      resolvedTelegramUserId?: string;
     } | null> => {
       if (!firebaseUser || !isAdmin) return null;
 
@@ -2319,6 +2430,9 @@ export default function App() {
           recipientCount?: number;
           telegramMessageRefs?: string[];
           telegramEdited?: boolean;
+          telegramInviteLink?: string;
+          telegramKicked?: boolean;
+          resolvedTelegramUserId?: string;
           error?: string;
         } = {};
         if (rawText.trim()) {
@@ -2447,6 +2561,9 @@ export default function App() {
           telegramError: data.telegramError,
           vipTelegramError: data.vipTelegramError,
           emailError: data.emailError,
+          telegramInviteLink: data.telegramInviteLink,
+          telegramKicked: data.telegramKicked,
+          resolvedTelegramUserId: data.resolvedTelegramUserId,
         };
       } catch (err) {
         showToast(
@@ -3100,6 +3217,7 @@ export default function App() {
     autoProfitAlertEnabled?: boolean;
     autoProfitPips?: number;
     autoProfitMoveSlBe?: boolean;
+    autoTp1MoveSlBe?: boolean;
     autoNearTp1Enabled?: boolean;
     autoNearTp2Enabled?: boolean;
     autoNearTpBufferPips?: number;
@@ -3158,6 +3276,7 @@ export default function App() {
       autoProfitAlertEnabled: Boolean(draft.autoProfitAlertEnabled && validProfitPips),
       ...(validProfitPips !== undefined ? { autoProfitPips: validProfitPips } : {}),
       autoProfitMoveSlBe: Boolean(draft.autoProfitMoveSlBe),
+      autoTp1MoveSlBe: draft.autoTp1MoveSlBe !== false,
       autoNearTp1Enabled: Boolean(draft.autoNearTp1Enabled),
       autoNearTp2Enabled: Boolean(draft.autoNearTp2Enabled),
       ...(validNearBuffer !== undefined ? { autoNearTpBufferPips: validNearBuffer } : {}),
@@ -3316,6 +3435,7 @@ export default function App() {
       autoProfitAlertEnabled?: boolean;
       autoProfitPips?: number;
       autoProfitMoveSlBe?: boolean;
+      autoTp1MoveSlBe?: boolean;
       autoNearTp1Enabled?: boolean;
       autoNearTp2Enabled?: boolean;
       autoNearTpBufferPips?: number;
@@ -3373,6 +3493,10 @@ export default function App() {
         updates.autoProfitMoveSlBe !== undefined
           ? Boolean(updates.autoProfitMoveSlBe)
           : Boolean(trade.autoProfitMoveSlBe),
+      autoTp1MoveSlBe:
+        updates.autoTp1MoveSlBe !== undefined
+          ? Boolean(updates.autoTp1MoveSlBe)
+          : trade.autoTp1MoveSlBe !== false,
       autoNearTp1Enabled:
         updates.autoNearTp1Enabled !== undefined
           ? Boolean(updates.autoNearTp1Enabled)
@@ -4043,6 +4167,7 @@ export default function App() {
           try {
             if (metrics.trigger === 'TP1_HIT') {
               const securedPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
+              const moveSlBe = trade.autoTp1MoveSlBe !== false;
               const res = await handleUpdateStatusRef.current(
                 trade,
                 'TP1_HIT',
@@ -4050,8 +4175,10 @@ export default function App() {
                 true,
                 {
                   partialPips: securedPips,
-                  moveSlToBreakeven: true,
-                  notes: `Auto-alert: TP1 reached near ${metrics.formattedPrice} (+${securedPips} ${metrics.unitSuffix}). Partial secured & Stop Loss moved to breakeven.`,
+                  moveSlToBreakeven: moveSlBe,
+                  notes: `Auto-alert: TP1 reached near ${metrics.formattedPrice} (+${securedPips} ${metrics.unitSuffix}). Partial secured${
+                    moveSlBe ? ' & Stop Loss moved to breakeven.' : '.'
+                  }`,
                 }
               );
               if (res.telegramDelivered) {
@@ -4591,13 +4718,55 @@ export default function App() {
   };
 
   // Owner-only VIP Member management handlers
-  const handleUpdateVipStatus = async (
+  const handleUpdateVipTelegramInfo = async (
     uid: string,
-    status: VipStatus,
-    durationDays?: number
+    telegramUsername: string,
+    telegramUserId: string
   ) => {
     if (!isAdmin) return;
     const path = `vipMembers/${uid}`;
+    const cleanUser = telegramUsername.trim().replace(/^@+/, '').slice(0, 58);
+    const cleanId = telegramUserId.trim().replace(/[^\d]/g, '').slice(0, 32);
+    try {
+      await updateDoc(doc(db, 'vipMembers', uid), {
+        telegramUsername: cleanUser ? `@${cleanUser}`.slice(0, 60) : '',
+        telegramUserId: cleanId,
+        updatedAt: serverTimestamp(),
+      });
+      showToast('Saved VIP member Telegram details');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
+  const handleUpdateVipStatus = async (
+    uid: string,
+    status: VipStatus,
+    durationDays?: number,
+    telegramUserIdOverride?: string,
+    telegramUsernameOverride?: string
+  ) => {
+    if (!isAdmin) return;
+    const path = `vipMembers/${uid}`;
+    const member = vipMembersRef.current.find((m) => m.uid === uid);
+    const cleanTgUser = (
+      telegramUsernameOverride ??
+      member?.telegramUsername ??
+      ''
+    )
+      .trim()
+      .replace(/^@+/, '')
+      .slice(0, 58);
+    const formattedTgUser = cleanTgUser ? `@${cleanTgUser}`.slice(0, 60) : undefined;
+    const cleanTgId = (
+      telegramUserIdOverride ??
+      member?.telegramUserId ??
+      ''
+    )
+      .trim()
+      .replace(/[^\d]/g, '')
+      .slice(0, 32);
+
     const expiresAtMs =
       status === 'APPROVED'
         ? durationDays && durationDays > 0
@@ -4608,19 +4777,180 @@ export default function App() {
       await updateDoc(doc(db, 'vipMembers', uid), {
         status,
         ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
+        ...(formattedTgUser ? { telegramUsername: formattedTgUser } : {}),
+        ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
         updatedAt: serverTimestamp(),
       });
-      showToast(
-        status === 'APPROVED'
-          ? durationDays && durationDays > 0
-            ? `Approved VIP for ${durationDays} days`
-            : 'Approved Lifetime VIP access'
-          : `VIP member updated to ${status}`
-      );
+
+      const memberLabel =
+        member?.displayName || member?.traderHandle || 'VIP Member';
+
+      if (status === 'APPROVED') {
+        const res = await dispatchTelegramPayload(
+          {
+            alertType: 'VIP_APPROVED',
+            memberUid: uid,
+            displayName: memberLabel,
+            email: member?.email,
+            telegramUsername: formattedTgUser,
+            telegramUserId: cleanTgId || undefined,
+            durationDays: durationDays ?? 0,
+            expiresAtMs: expiresAtMs ?? 0,
+            targetChannel: 'VIP_ONLY',
+          },
+          {
+            symbol: 'VIP',
+            fallbackHeadline: `VIP Welcome: ${memberLabel}`,
+          },
+          { silentWhenUnconfigured: true }
+        );
+
+        if (
+          res &&
+          (res.telegramInviteLink ||
+            res.resolvedTelegramUserId ||
+            res.vipTelegramStatus === 'sent')
+        ) {
+          await updateDoc(doc(db, 'vipMembers', uid), {
+            ...(res.telegramInviteLink
+              ? { telegramInviteLink: res.telegramInviteLink.slice(0, 200) }
+              : {}),
+            ...(res.resolvedTelegramUserId
+              ? { telegramUserId: res.resolvedTelegramUserId.slice(0, 32) }
+              : {}),
+            ...(res.vipTelegramStatus === 'sent'
+              ? { telegramWelcomeSentAt: Date.now() }
+              : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const planLabel =
+          durationDays && durationDays > 0
+            ? `${durationDays} days`
+            : 'Lifetime VIP';
+        showToast(
+          res?.telegramInviteLink
+            ? `Approved ${memberLabel} (${planLabel}) — VIP Telegram invite & welcome sent`
+            : `Approved VIP (${planLabel})`
+        );
+      } else if (status === 'REVOKED' || status === 'EXPIRED') {
+        const res = await dispatchTelegramPayload(
+          {
+            alertType: status === 'EXPIRED' ? 'VIP_EXPIRED' : 'VIP_REVOKE',
+            memberUid: uid,
+            displayName: memberLabel,
+            email: member?.email,
+            telegramUsername: formattedTgUser,
+            telegramUserId: cleanTgId || undefined,
+            telegramInviteLink: member?.telegramInviteLink,
+            durationDays: 0,
+            expiresAtMs: member?.expiresAtMs ?? Date.now(),
+            targetChannel: 'VIP_ONLY',
+          },
+          {
+            symbol: 'VIP',
+            fallbackHeadline:
+              status === 'EXPIRED'
+                ? `VIP Expired: ${memberLabel}`
+                : `VIP Revoked: ${memberLabel}`,
+          },
+          { silentWhenUnconfigured: true }
+        );
+
+        if (
+          res?.resolvedTelegramUserId &&
+          res.resolvedTelegramUserId !== cleanTgId
+        ) {
+          await updateDoc(doc(db, 'vipMembers', uid), {
+            telegramUserId: res.resolvedTelegramUserId.slice(0, 32),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        showToast(
+          res?.telegramKicked
+            ? `VIP ${status.toLowerCase()} for ${memberLabel} — removed from website & Telegram VIP`
+            : `VIP member updated to ${status}`
+        );
+      } else {
+        showToast(`VIP member updated to ${status}`);
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   };
+
+  // Owner background expiration sweep: removes expired VIP members from website & Telegram VIP channel
+  useEffect(() => {
+    if (!authReady || !isAdmin || !firebaseUser || vipMembers.length === 0) {
+      return;
+    }
+    const expiredMembers = vipMembers.filter(
+      (m) =>
+        m.status === 'APPROVED' &&
+        typeof m.expiresAtMs === 'number' &&
+        m.expiresAtMs > 0 &&
+        nowMs >= m.expiresAtMs
+    );
+    if (expiredMembers.length === 0) return;
+
+    expiredMembers.forEach((m) => {
+      const lockKey = `owner_exp_${m.uid}_${m.expiresAtMs}`;
+      if (vipExpireSweepLockRef.current.has(lockKey)) return;
+      vipExpireSweepLockRef.current.add(lockKey);
+
+      void (async () => {
+        try {
+          await updateDoc(doc(db, 'vipMembers', m.uid), {
+            status: 'EXPIRED',
+            updatedAt: serverTimestamp(),
+          });
+          const res = await dispatchTelegramPayload(
+            {
+              alertType: 'VIP_EXPIRED',
+              memberUid: m.uid,
+              displayName: m.displayName || m.traderHandle || 'VIP Member',
+              email: m.email,
+              telegramUsername: m.telegramUsername,
+              telegramUserId: m.telegramUserId,
+              telegramInviteLink: m.telegramInviteLink,
+              durationDays: 0,
+              expiresAtMs: m.expiresAtMs,
+              targetChannel: 'VIP_ONLY',
+            },
+            {
+              symbol: 'VIP',
+              fallbackHeadline: `VIP Expired: ${m.displayName || m.traderHandle}`,
+            },
+            { silentWhenUnconfigured: true }
+          );
+          if (res?.resolvedTelegramUserId && !m.telegramUserId) {
+            await updateDoc(doc(db, 'vipMembers', m.uid), {
+              telegramUserId: res.resolvedTelegramUserId.slice(0, 32),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          showToast(
+            res?.telegramKicked
+              ? `VIP expired for ${m.displayName} — removed from website & Telegram VIP channel`
+              : `VIP expired for ${m.displayName} — website access removed`
+          );
+        } catch (err) {
+          vipExpireSweepLockRef.current.delete(lockKey);
+          console.warn('Auto VIP expiration sweep error:', err);
+        }
+      })();
+    });
+  }, [
+    authReady,
+    isAdmin,
+    firebaseUser,
+    vipMembers,
+    nowMs,
+    dispatchTelegramPayload,
+    showToast,
+  ]);
 
   const handleDeleteVipMember = async (uid: string) => {
     if (!isAdmin) return;
@@ -4815,10 +5145,12 @@ export default function App() {
     channelPlatform: SocialPlatform;
     symbol: string;
     timeframe: OutlookTimeframe;
-    bias: 'Bullish' | 'Bearish' | 'Neutral';
-    headline: string;
+    bias?: 'Bullish' | 'Bearish' | 'Neutral';
+    headline?: string;
     body: string;
     imageUrl?: string;
+    scheduledPublishAt?: number;
+    isScheduled?: boolean;
     notifyTelegram?: boolean;
     telegramTarget?: TelegramTargetChannel;
   }) => {
@@ -4836,6 +5168,11 @@ export default function App() {
       post.imageUrl && /^https:\/\//i.test(post.imageUrl.trim())
         ? post.imageUrl.trim().slice(0, 500)
         : undefined;
+    const isScheduledPost = Boolean(
+      post.isScheduled &&
+        post.scheduledPublishAt &&
+        post.scheduledPublishAt > Date.now()
+    );
     try {
       await setDoc(doc(db, 'deskPosts', postId), {
         id: postId,
@@ -4843,35 +5180,57 @@ export default function App() {
         channelPlatform: post.channelPlatform,
         symbol: post.symbol.slice(0, 20),
         timeframe: post.timeframe,
-        headline: post.headline.slice(0, 140),
+        ...(post.headline ? { headline: post.headline.slice(0, 140) } : {}),
         body: post.body.slice(0, 1000),
-        bias: post.bias,
+        ...(post.bias ? { bias: post.bias } : {}),
         ...(cleanImg ? { imageUrl: cleanImg } : {}),
+        ...(isScheduledPost
+          ? {
+              isScheduled: true,
+              scheduledPublishAt: post.scheduledPublishAt,
+              notifyTelegram: post.notifyTelegram !== false,
+              telegramTarget: post.telegramTarget ?? 'FREE_ONLY',
+            }
+          : {
+              isScheduled: false,
+            }),
         likesCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      showToast('Published market outlook');
 
-      if (post.notifyTelegram !== false) {
-        await dispatchTelegramPayload(
-          {
-            alertType: 'DESK_POST',
-            channelPlatform: post.channelPlatform,
-            symbol: post.symbol,
-            timeframe: post.timeframe,
-            bias: post.bias,
-            headline: post.headline,
-            body: post.body,
-            imageUrl: cleanImg,
-            targetChannel: post.telegramTarget ?? 'FREE_ONLY',
-          },
-          {
-            symbol: post.symbol,
-            fallbackHeadline: post.headline,
-          },
-          { silentWhenUnconfigured: true }
+      if (isScheduledPost) {
+        showToast(
+          `Market outlook scheduled for ${new Date(
+            post.scheduledPublishAt!
+          ).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`
         );
+      } else {
+        showToast('Published market outlook');
+
+        if (post.notifyTelegram !== false) {
+          await dispatchTelegramPayload(
+            {
+              alertType: 'DESK_POST',
+              channelPlatform: post.channelPlatform,
+              symbol: post.symbol,
+              timeframe: post.timeframe,
+              bias: post.bias,
+              headline: post.headline,
+              body: post.body,
+              imageUrl: cleanImg,
+              targetChannel: post.telegramTarget ?? 'FREE_ONLY',
+            },
+            {
+              symbol: post.symbol,
+              fallbackHeadline: post.headline || `${post.symbol} Market Outlook`,
+            },
+            { silentWhenUnconfigured: true }
+          );
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
@@ -4884,10 +5243,12 @@ export default function App() {
       channelPlatform: SocialPlatform;
       symbol: string;
       timeframe: OutlookTimeframe;
-      bias: 'Bullish' | 'Bearish' | 'Neutral';
-      headline: string;
+      bias?: 'Bullish' | 'Bearish' | 'Neutral';
+      headline?: string;
       body: string;
       imageUrl?: string;
+      scheduledPublishAt?: number;
+      isScheduled?: boolean;
     }
   ) => {
     if (!isAdmin) return;
@@ -4896,15 +5257,26 @@ export default function App() {
       updates.imageUrl && /^https:\/\//i.test(updates.imageUrl.trim())
         ? updates.imageUrl.trim().slice(0, 500)
         : undefined;
+    const isScheduledPost = Boolean(
+      updates.isScheduled &&
+        updates.scheduledPublishAt &&
+        updates.scheduledPublishAt > Date.now()
+    );
     try {
       await updateDoc(doc(db, 'deskPosts', postId), {
         channelPlatform: updates.channelPlatform,
         symbol: updates.symbol.slice(0, 20),
         timeframe: updates.timeframe,
-        headline: updates.headline.slice(0, 140),
+        ...(updates.headline
+          ? { headline: updates.headline.slice(0, 140) }
+          : { headline: deleteField() }),
         body: updates.body.slice(0, 1000),
-        bias: updates.bias,
+        ...(updates.bias ? { bias: updates.bias } : { bias: deleteField() }),
         imageUrl: cleanImg ? cleanImg : deleteField(),
+        isScheduled: isScheduledPost,
+        scheduledPublishAt: isScheduledPost
+          ? updates.scheduledPublishAt
+          : deleteField(),
         updatedAt: serverTimestamp(),
       });
       showToast('Updated market outlook');
@@ -4912,6 +5284,57 @@ export default function App() {
       handleFirestoreError(err, OperationType.UPDATE, path);
     }
   };
+
+  const handlePublishScheduledDeskPost = async (post: CommunityPost) => {
+    if (!isAdmin) return;
+    const path = `deskPosts/${post.id}`;
+    try {
+      await updateDoc(doc(db, 'deskPosts', post.id), {
+        isScheduled: false,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Published scheduled outlook for ${post.symbol}`);
+
+      if (post.notifyTelegram !== false) {
+        await dispatchTelegramPayload(
+          {
+            alertType: 'DESK_POST',
+            channelPlatform: post.channelPlatform,
+            symbol: post.symbol,
+            timeframe: post.timeframe,
+            bias: post.bias,
+            headline: post.headline,
+            body: post.body,
+            imageUrl: post.imageUrl,
+            targetChannel: post.telegramTarget ?? 'FREE_ONLY',
+          },
+          {
+            symbol: post.symbol,
+            fallbackHeadline: post.headline || `${post.symbol} Market Outlook`,
+          },
+          { silentWhenUnconfigured: true }
+        );
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
+  // Auto-publish scheduled market outlooks when their time arrives
+  useEffect(() => {
+    if (!isAdmin || !authReady) return;
+    const checkScheduledOutlooks = () => {
+      const now = Date.now();
+      for (const p of firestorePosts) {
+        if (p.isScheduled && p.scheduledPublishAt && p.scheduledPublishAt <= now) {
+          void handlePublishScheduledDeskPost(p);
+        }
+      }
+    };
+    checkScheduledOutlooks();
+    const interval = setInterval(checkScheduledOutlooks, 30_000);
+    return () => clearInterval(interval);
+  }, [isAdmin, authReady, firestorePosts]);
 
   const handleDeleteDeskPost = async (postId: string) => {
     if (!isAdmin) return;
@@ -5029,7 +5452,7 @@ export default function App() {
       `FBM FOREX — ${trade.symbol} (${sideLabel})`,
       `Published by @${trade.authorName} on the ${trade.timeframe} timeframe.`,
       detailsBlock,
-      trade.notes ? `Desk Notes:\n${trade.notes}` : null,
+      trade.notes ? `Trade Notes:\n${trade.notes}` : null,
     ].filter(Boolean);
 
     if (navigator.clipboard) {
@@ -5719,8 +6142,10 @@ export default function App() {
             onDeleteDraft={handleDeleteDraft}
             onCreateDeskPost={handleCreateDeskPost}
             onUpdateDeskPost={handleUpdateDeskPost}
+            onPublishScheduledDeskPost={handlePublishScheduledDeskPost}
             onDeleteDeskPost={handleDeleteDeskPost}
             onUpdateVipStatus={handleUpdateVipStatus}
+            onUpdateVipTelegramInfo={handleUpdateVipTelegramInfo}
             onDeleteVipMember={handleDeleteVipMember}
             onCreateVipInvite={handleCreateVipInvite}
             onDeleteVipInvite={handleDeleteVipInvite}
@@ -5835,6 +6260,8 @@ export default function App() {
               isSignedIn={Boolean(firebaseUser)}
               vipStatus={vipStatus}
               vipExpiresAtMs={vipExpiresAtMs}
+              vipInviteLink={vipInviteLink}
+              vipTelegramUsername={vipTelegramUsername}
               nowMs={nowMs}
               externalFilterTab={externalTradeFilter}
               journalEntries={journalEntries}
@@ -5921,6 +6348,8 @@ export default function App() {
         profile={profile}
         vipStatus={vipStatus}
         vipExpiresAtMs={vipExpiresAtMs}
+        vipInviteLink={vipInviteLink}
+        vipTelegramUsername={vipTelegramUsername}
         nowMs={nowMs}
         authLoading={authLoading}
         authError={authError}

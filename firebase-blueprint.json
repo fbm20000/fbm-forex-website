@@ -400,7 +400,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["PENDING", "APPROVED", "REVOKED"]
+          "enum": ["PENDING", "APPROVED", "REVOKED", "EXPIRED"]
         },
         "requestNote": {
           "type": "string",
@@ -414,6 +414,25 @@
           "type": "string",
           "maxLength": 32,
           "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "telegramUsername": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Member's Telegram username for VIP channel membership."
+        },
+        "telegramUserId": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Member's numeric Telegram user ID used for channel management and automated removal upon expiration."
+        },
+        "telegramInviteLink": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Personal single-use VIP invite link."
+        },
+        "telegramWelcomeSentAt": {
+          "type": "number",
+          "description": "Timestamp when VIP welcome announcement was sent."
         },
         "createdAt": {
           "type": "string",

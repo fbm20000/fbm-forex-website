@@ -400,7 +400,7 @@ export async function pollTelegramReactions(force = false): Promise<void> {
           offset: telegramReactionUpdateOffset,
           limit: 100,
           timeout: 0,
-          allowed_updates: ['message_reaction_count', 'message_reaction'],
+          allowed_updates: ['message_reaction_count', 'message_reaction', 'chat_member', 'chat_join_request'],
         }),
         signal: AbortSignal.timeout(4500),
       });
@@ -420,7 +420,7 @@ export async function pollTelegramReactions(force = false): Promise<void> {
       const updatesJson = (await updatesRes.json()) as {
         ok?: boolean;
         description?: string;
-        result?: TelegramReactionUpdatePayload[];
+        result?: Array<TelegramReactionUpdatePayload & Record<string, unknown>>;
       };
       if (!updatesJson.ok || !Array.isArray(updatesJson.result)) {
         telegramReactionPollError = updatesJson.description
@@ -437,6 +437,7 @@ export async function pollTelegramReactions(force = false): Promise<void> {
           maxUpdateId = upd.update_id;
         }
         applyTelegramReactionUpdate(upd, false);
+        captureTelegramMembershipUpdate(upd);
       }
       // On serverless cold starts, avoid discarding unconfirmed updates unless queue nears 100
       if (
@@ -467,6 +468,60 @@ function timingSafeSecretEquals(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+export interface TelegramVipMemberJoinedRecord {
+  userId: number;
+  username?: string;
+  inviteLink?: string;
+  chatId: number | string;
+  joinedAt: number;
+}
+
+const recentVipJoinedMembers: TelegramVipMemberJoinedRecord[] = [];
+
+function captureTelegramMembershipUpdate(raw: Record<string, unknown>): void {
+  const cm = raw.chat_member as
+    | {
+        chat?: { id?: number | string };
+        from?: { id?: number; username?: string };
+        new_chat_member?: { status?: string; user?: { id?: number; username?: string } };
+        invite_link?: { invite_link?: string };
+      }
+    | undefined;
+  if (cm && cm.chat && cm.new_chat_member) {
+    const isMember =
+      cm.new_chat_member.status === 'member' ||
+      cm.new_chat_member.status === 'administrator';
+    const user = cm.new_chat_member.user || cm.from;
+    if (isMember && user && typeof user.id === 'number') {
+      recentVipJoinedMembers.unshift({
+        userId: user.id,
+        username: user.username || undefined,
+        inviteLink: cm.invite_link?.invite_link,
+        chatId: cm.chat.id ?? '',
+        joinedAt: Date.now(),
+      });
+      if (recentVipJoinedMembers.length > 50) recentVipJoinedMembers.pop();
+    }
+  }
+  const cjr = raw.chat_join_request as
+    | {
+        chat?: { id?: number | string };
+        from?: { id?: number; username?: string };
+        invite_link?: { invite_link?: string };
+      }
+    | undefined;
+  if (cjr && cjr.from && cjr.chat && typeof cjr.from.id === 'number') {
+    recentVipJoinedMembers.unshift({
+      userId: cjr.from.id,
+      username: cjr.from.username || undefined,
+      inviteLink: cjr.invite_link?.invite_link,
+      chatId: cjr.chat.id ?? '',
+      joinedAt: Date.now(),
+    });
+    if (recentVipJoinedMembers.length > 50) recentVipJoinedMembers.pop();
+  }
+}
+
 export function processTelegramWebhook(
   providedSecretHeader: string | null | undefined,
   body: unknown
@@ -488,7 +543,11 @@ export function processTelegramWebhook(
     };
   }
   if (body && typeof body === 'object') {
-    applyTelegramReactionUpdate(body as TelegramReactionUpdatePayload, true);
+    const raw = body as Record<string, unknown>;
+    if (raw.message_reaction || raw.message_reaction_count) {
+      applyTelegramReactionUpdate(body as TelegramReactionUpdatePayload, true);
+    }
+    captureTelegramMembershipUpdate(raw);
     telegramReactionMode = 'webhook';
     telegramReactionWebhookActive = true;
     telegramReactionLastPolledAt = Date.now();
@@ -505,6 +564,7 @@ export async function getTelegramReactionsPayload(
   mode: string;
   lastPolledAt: number;
   error: string | null;
+  vipJoinedMembers: TelegramVipMemberJoinedRecord[];
   reactionsByRef: Record<
     string,
     {
@@ -524,6 +584,7 @@ export async function getTelegramReactionsPayload(
       mode: 'unconfigured',
       lastPolledAt: 0,
       error: null,
+      vipJoinedMembers: recentVipJoinedMembers,
       reactionsByRef: {},
     };
   }
@@ -554,19 +615,18 @@ export async function getTelegramReactionsPayload(
     const msgIdStr = storeKey.slice(sepIdx + 1);
     if (!/^\d+$/.test(msgIdStr)) continue;
 
-    let refKey: string | null = null;
+    const refKeys = [`free:${msgIdStr}`, `vip:${msgIdStr}`, msgIdStr];
     if (
       (freeNumericChatId && chatIdStr === freeNumericChatId) ||
       (tgChatId && chatIdStr === tgChatId)
     ) {
-      refKey = `free:${msgIdStr}`;
+      refKeys.push(`free:${msgIdStr}`);
     } else if (
       (vipNumericChatId && chatIdStr === vipNumericChatId) ||
       (tgVipChatId && chatIdStr === tgVipChatId)
     ) {
-      refKey = `vip:${msgIdStr}`;
+      refKeys.push(`vip:${msgIdStr}`);
     }
-    if (!refKey) continue;
 
     const breakdown = Object.entries(entry.byEmoji)
       .filter(([, count]) => count > 0)
@@ -578,11 +638,14 @@ export async function getTelegramReactionsPayload(
       .join(' · ')
       .slice(0, 120);
 
-    reactionsByRef[refKey] = {
+    const reactionPayload = {
       totalCount: entry.totalCount,
       summary,
       breakdown,
     };
+    for (const rk of refKeys) {
+      reactionsByRef[rk] = reactionPayload;
+    }
   }
 
   return {
@@ -591,6 +654,7 @@ export async function getTelegramReactionsPayload(
     mode: telegramReactionMode,
     lastPolledAt: telegramReactionLastPolledAt,
     error: telegramReactionPollError,
+    vipJoinedMembers: recentVipJoinedMembers,
     reactionsByRef,
   };
 }
@@ -770,6 +834,14 @@ export interface DispatchPayload {
   targetChannel?: unknown;
   editExistingMessage?: unknown;
   existingMessageRefs?: unknown;
+  memberUid?: unknown;
+  displayName?: unknown;
+  email?: unknown;
+  telegramUsername?: unknown;
+  telegramUserId?: unknown;
+  telegramInviteLink?: unknown;
+  durationDays?: unknown;
+  expiresAtMs?: unknown;
 }
 
 export async function dispatchOwnerAlerts(options: {
@@ -798,6 +870,9 @@ export async function dispatchOwnerAlerts(options: {
     'MACRO_EVENT',
     'RECAP',
     'CAMPAIGN',
+    'VIP_APPROVED',
+    'VIP_REVOKE',
+    'VIP_EXPIRED',
     'TEST',
   ].includes(rawAlertType)
     ? rawAlertType
@@ -881,19 +956,15 @@ export async function dispatchOwnerAlerts(options: {
   } else if (alertType === 'DESK_POST') {
     const symbol = cleanStr(body.symbol, 20) || 'MARKET';
     const timeframe = cleanStr(body.timeframe, 10);
-    const bias = cleanStr(body.bias, 16) || 'Neutral';
-    const postHeadline = cleanStr(body.headline, 140);
     const postBody = cleanStr(body.body, 1000);
-    if (postHeadline.length < 3 || postBody.length < 3) {
+    if (postBody.length < 3) {
       return {
         ok: false,
         status: 400,
-        body: { error: 'Valid headline and outlook notes are required.' },
+        body: { error: 'Outlook notes are required.' },
       };
     }
-    headline = `Market Outlook (${symbol}${
-      timeframe ? ` · ${timeframe}` : ''
-    } · ${bias}): ${postHeadline}`.slice(0, 160);
+    headline = `Market Outlook (${symbol}${timeframe ? ` · ${timeframe}` : ''}): ${postBody.slice(0, 60)}...`.slice(0, 160);
     const links = buildTelegramLinksBlock({
       tradesUrl,
       liveChatUrl,
@@ -910,8 +981,8 @@ export async function dispatchOwnerAlerts(options: {
       '📝 <b>FBM FOREX — MARKET OUTLOOK</b>',
       `<b>Pair:</b> ${escapeHtml(symbol)}${
         timeframe ? `   •   <b>Timeframe:</b> ${escapeHtml(timeframe)}` : ''
-      }   •   <b>Bias:</b> ${escapeHtml(bias)}`,
-      `<b>${escapeHtml(postHeadline)}</b>\n${escapeHtml(postBody)}`,
+      }`,
+      escapeHtml(postBody),
       links.html,
     ]
       .filter(Boolean)
@@ -919,8 +990,8 @@ export async function dispatchOwnerAlerts(options: {
 
     plainText = [
       'FBM FOREX — MARKET OUTLOOK',
-      `Pair: ${symbol}${timeframe ? ` | Timeframe: ${timeframe}` : ''} | Bias: ${bias}`,
-      `${postHeadline}\n${postBody}`,
+      `Pair: ${symbol}${timeframe ? ` | Timeframe: ${timeframe}` : ''}`,
+      postBody,
       links.plain,
     ]
       .filter(Boolean)
@@ -1210,6 +1281,81 @@ export async function dispatchOwnerAlerts(options: {
     if (isValidPublicHttpsUrl(imageUrl)) {
       tradePhotoSource = { kind: 'remote', url: imageUrl };
     }
+  } else if (
+    alertType === 'VIP_APPROVED' ||
+    alertType === 'VIP_REVOKE' ||
+    alertType === 'VIP_EXPIRED'
+  ) {
+    const memberDisplayName = cleanStr(body.displayName, 60) || 'VIP Member';
+    const memberHandle = cleanStr(body.telegramUsername, 60).replace(/^@+/, '');
+    const durationDays =
+      typeof body.durationDays === 'number' && Number.isFinite(body.durationDays)
+        ? Math.max(0, Math.round(body.durationDays))
+        : 0;
+    const expiresAtMs =
+      typeof body.expiresAtMs === 'number' && Number.isFinite(body.expiresAtMs)
+        ? body.expiresAtMs
+        : 0;
+    const isLifetime = expiresAtMs === 0;
+    const exactExpiryDate = isLifetime
+      ? 'Lifetime Access (Never Expires)'
+      : `${new Date(expiresAtMs).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        })} UTC`;
+    const daysText = isLifetime
+      ? 'Lifetime Access'
+      : durationDays > 0
+      ? `${durationDays} Day${durationDays === 1 ? '' : 's'}`
+      : `${Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 86_400_000))} Days`;
+
+    if (alertType === 'VIP_APPROVED') {
+      headline = `VIP Access Approved: ${memberDisplayName} (${daysText})`;
+      const mentionHtml = memberHandle
+        ? `<b>${escapeHtml(memberDisplayName)}</b> (@${escapeHtml(memberHandle)})`
+        : `<b>${escapeHtml(memberDisplayName)}</b>`;
+      const mentionPlain = memberHandle
+        ? `${memberDisplayName} (@${memberHandle})`
+        : memberDisplayName;
+
+      htmlText = [
+        '👑 <b>FBM FOREX — WELCOME TO VIP</b>',
+        `Welcome ${mentionHtml} to the official <b>FBM FOREX VIP Channel</b>!`,
+        `• <b>Membership Duration:</b> ${escapeHtml(daysText)}\n• <b>Access Expires:</b> ${escapeHtml(exactExpiryDate)}`,
+        tradesUrl.startsWith('https://')
+          ? `Unlock full entries, Stop Loss, Take Profit levels &amp; live updates anytime on our <a href="${escapeHtml(
+              tradesUrl
+            )}">VIP Signal Desk</a>.`
+          : 'Unlock full entries, Stop Loss, Take Profit levels & live updates anytime on the FBM FOREX website.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      plainText = [
+        'FBM FOREX — WELCOME TO VIP',
+        `Welcome ${mentionPlain} to the official FBM FOREX VIP Channel!`,
+        `Membership Duration: ${daysText}\nAccess Expires: ${exactExpiryDate}`,
+        'Unlock full entries, Stop Loss, Take Profit levels & live updates anytime on the FBM FOREX website.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      if (tradesUrl.startsWith('https://')) {
+        replyMarkup = {
+          inline_keyboard: [[{ text: '🔓 Open VIP Signal Desk', url: tradesUrl }]],
+        };
+      }
+    } else {
+      const reasonLabel =
+        alertType === 'VIP_EXPIRED' ? 'VIP Subscription Expired' : 'VIP Access Revoked';
+      headline = `${reasonLabel}: ${memberDisplayName}`;
+      plainText = `${reasonLabel} for ${memberDisplayName}. Access to the VIP channel and website VIP setups has been removed.`;
+      htmlText = `⏳ <b>${escapeHtml(reasonLabel)}</b>\n\nMember: <b>${escapeHtml(
+        memberDisplayName
+      )}</b>`;
+    }
   } else {
     const resolveTradePhotoSource = async (
       rawSnapshotUrl: string,
@@ -1386,8 +1532,7 @@ export async function dispatchOwnerAlerts(options: {
 
     if (
       eventKind !== 'TRADE_UPDATE' &&
-      (status === 'IN_PROFIT' ||
-        status === 'TP1_HIT' ||
+      (status === 'TP1_HIT' ||
         status === 'CLOSED_WIN' ||
         status === 'CLOSED_LOSS')
     ) {
@@ -1414,7 +1559,11 @@ export async function dispatchOwnerAlerts(options: {
           tradePhotoSource = null;
         }
       }
-    } else if (eventKind === 'NEAR_TP1' || eventKind === 'NEAR_TP2') {
+    } else if (
+      eventKind === 'NEAR_TP1' ||
+      eventKind === 'NEAR_TP2' ||
+      status === 'IN_PROFIT'
+    ) {
       tradePhotoSource = null;
     } else {
       tradePhotoSource = await resolveTradePhotoSource(snapshotUrl, {
@@ -1924,13 +2073,188 @@ export async function dispatchOwnerAlerts(options: {
     }
   };
 
-  if (tgToken && (tgChatId || tgVipChatId)) {
+  let generatedVipInviteLink: string | undefined;
+  let telegramKicked = false;
+  let resolvedVipTelegramUserId = cleanStr(body.telegramUserId, 32);
+
+  if (
+    tgToken &&
+    tgVipChatId &&
+    (alertType === 'VIP_APPROVED' ||
+      alertType === 'VIP_REVOKE' ||
+      alertType === 'VIP_EXPIRED')
+  ) {
+    const tgBase = `https://api.telegram.org/bot${encodeURIComponent(tgToken)}`;
+    const existingInviteLink = cleanStr(body.telegramInviteLink, 200);
+    const cleanHandle = cleanStr(body.telegramUsername, 60)
+      .replace(/^@+/, '')
+      .toLowerCase();
+
+    if (!resolvedVipTelegramUserId) {
+      const matched = recentVipJoinedMembers.find(
+        (m) =>
+          (existingInviteLink && m.inviteLink === existingInviteLink) ||
+          (cleanHandle && m.username?.toLowerCase() === cleanHandle)
+      );
+      if (matched) {
+        resolvedVipTelegramUserId = String(matched.userId);
+      }
+    }
+
+    const numericTgUid = /^\d+$/.test(resolvedVipTelegramUserId)
+      ? Number(resolvedVipTelegramUserId)
+      : null;
+
+    if (alertType === 'VIP_APPROVED') {
+      if (numericTgUid) {
+        await fetch(`${tgBase}/unbanChatMember`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: tgVipChatId,
+            user_id: numericTgUid,
+            only_if_banned: true,
+          }),
+          signal: AbortSignal.timeout(4500),
+        }).catch(() => null);
+      }
+
+      const memberLabel = cleanStr(body.displayName, 24) || 'VIP Member';
+      try {
+        const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: tgVipChatId,
+            name: `VIP · ${memberLabel}`.slice(0, 32),
+            member_limit: 1,
+          }),
+          signal: AbortSignal.timeout(4500),
+        });
+        if (inviteResp.ok) {
+          const inviteJson = (await inviteResp.json()) as {
+            ok?: boolean;
+            result?: { invite_link?: string };
+          };
+          if (inviteJson.ok && inviteJson.result?.invite_link) {
+            generatedVipInviteLink = inviteJson.result.invite_link;
+          }
+        }
+      } catch {
+        // Non-fatal if bot lacks invite-link permission; channel message still proceeds
+      }
+
+      if (numericTgUid) {
+        const dmLines = [
+          '👑 <b>FBM FOREX — YOUR VIP ACCESS IS ACTIVE</b>',
+          htmlText.split('\n\n').slice(1, 3).join('\n\n'),
+          generatedVipInviteLink
+            ? `👇 Tap below to join the private <b>FBM FOREX VIP Telegram Channel</b> (1-time personal link):\n${escapeHtml(
+                generatedVipInviteLink
+              )}`
+            : '',
+        ].filter(Boolean);
+        await fetch(`${tgBase}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: numericTgUid,
+            text: dmLines.join('\n\n'),
+            parse_mode: 'HTML',
+            ...(generatedVipInviteLink
+              ? {
+                  reply_markup: {
+                    inline_keyboard: [
+                      [{ text: '🚀 Join VIP Telegram Channel', url: generatedVipInviteLink }],
+                    ],
+                  },
+                }
+              : {}),
+          }),
+          signal: AbortSignal.timeout(4500),
+        }).catch(() => null);
+      }
+    } else {
+      // VIP_EXPIRED or VIP_REVOKE: Kick member from Telegram VIP channel & revoke unused invite link
+      if (numericTgUid) {
+        try {
+          const banRes = await fetch(`${tgBase}/banChatMember`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: tgVipChatId,
+              user_id: numericTgUid,
+            }),
+            signal: AbortSignal.timeout(4500),
+          });
+          if (banRes.ok) {
+            telegramKicked = true;
+            await fetch(`${tgBase}/unbanChatMember`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: tgVipChatId,
+                user_id: numericTgUid,
+                only_if_banned: false,
+              }),
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null);
+          }
+        } catch {
+          // Ignore network errors during kick
+        }
+
+        const dmText =
+          alertType === 'VIP_EXPIRED'
+            ? `⏳ <b>FBM FOREX — VIP ACCESS EXPIRED</b>\n\nYour VIP subscription period has ended and your access to the VIP Telegram channel and website VIP setups has been removed.${
+                tradesUrl.startsWith('https://')
+                  ? `\n\nVisit ${escapeHtml(tradesUrl)} to renew your VIP membership anytime.`
+                  : ''
+              }`
+            : `🔒 <b>FBM FOREX — VIP ACCESS REVOKED</b>\n\nYour VIP membership access to the VIP Telegram channel and website VIP setups has been removed by the owner.`;
+        await fetch(`${tgBase}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: numericTgUid,
+            text: dmText,
+            parse_mode: 'HTML',
+          }),
+          signal: AbortSignal.timeout(4500),
+        }).catch(() => null);
+      }
+
+      if (existingInviteLink && existingInviteLink.startsWith('https://t.me/')) {
+        await fetch(`${tgBase}/revokeChatInviteLink`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: tgVipChatId,
+            invite_link: existingInviteLink,
+          }),
+          signal: AbortSignal.timeout(4500),
+        }).catch(() => null);
+      }
+
+      telegramStatus = tgChatId ? 'skipped' : 'not_configured';
+      vipTelegramStatus = telegramKicked ? 'sent' : 'skipped';
+    }
+  }
+
+  if (
+    tgToken &&
+    (tgChatId || tgVipChatId) &&
+    alertType !== 'VIP_EXPIRED' &&
+    alertType !== 'VIP_REVOKE'
+  ) {
+    const effectiveTargetChannel =
+      alertType === 'VIP_APPROVED' ? 'VIP_ONLY' : targetChannel;
     const hasSeparateVipChannel = Boolean(
       tgVipChatId && tgVipChatId !== tgChatId
     );
     const vipChannelBody = vipHtmlText || htmlText;
 
-    if (targetChannel === 'VIP_ONLY') {
+    if (effectiveTargetChannel === 'VIP_ONLY') {
       telegramStatus = tgChatId ? 'skipped' : 'not_configured';
       if (tgVipChatId) {
         const vipRes = await deliverToTelegramChat(
@@ -1951,7 +2275,7 @@ export async function dispatchOwnerAlerts(options: {
         vipTelegramError = 'TELEGRAM_VIP_CHAT_ID is not configured on the server.';
         telegramError = vipTelegramError;
       }
-    } else if (targetChannel === 'FREE_ONLY') {
+    } else if (effectiveTargetChannel === 'FREE_ONLY') {
       vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
       if (tgChatId) {
         const freeHtml =
@@ -1971,7 +2295,7 @@ export async function dispatchOwnerAlerts(options: {
           telegramError = pubRes.error;
         }
       }
-    } else if (targetChannel === 'BOTH') {
+    } else if (effectiveTargetChannel === 'BOTH') {
       if (tgChatId) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
@@ -2178,6 +2502,11 @@ export async function dispatchOwnerAlerts(options: {
       recipientCount: emailTargetCount,
       telegramEdited,
       telegramMessageRefs: Array.from(messageRefsSet),
+      ...(generatedVipInviteLink ? { telegramInviteLink: generatedVipInviteLink } : {}),
+      ...(telegramKicked ? { telegramKicked: true } : {}),
+      ...(resolvedVipTelegramUserId
+        ? { resolvedTelegramUserId: resolvedVipTelegramUserId }
+        : {}),
     },
   };
 }

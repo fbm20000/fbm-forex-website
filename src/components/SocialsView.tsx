@@ -143,13 +143,20 @@ export const SocialsView: React.FC<SocialsViewProps> = ({
             <h3 className="text-base font-semibold text-white">
               Recent Market Outlook
             </h3>
-            {posts.length === 0 ? (
-              <div className="border border-[#1E2532] bg-[#0D1118] rounded-lg p-10 text-center text-xs text-[#8B97A8]">
-                No market outlook published yet. Macro notes, timeframe context, and bias updates appear here once posted.
-              </div>
-            ) : (
-              <div className="divide-y divide-[#18202C] border border-[#1E2532] bg-[#0D1118] rounded-lg">
-                {posts.map((post) => {
+            {(() => {
+              const visiblePosts = posts.filter(
+                (p) => !p.isScheduled || (p.scheduledPublishAt && p.scheduledPublishAt <= currentTimeMs)
+              );
+              if (visiblePosts.length === 0) {
+                return (
+                  <div className="border border-[#1E2532] bg-[#0D1118] rounded-lg p-10 text-center text-xs text-[#8B97A8]">
+                    No market outlook published yet. Macro notes and timeframe context appear here once posted.
+                  </div>
+                );
+              }
+              return (
+                <div className="divide-y divide-[#18202C] border border-[#1E2532] bg-[#0D1118] rounded-lg">
+                  {visiblePosts.map((post) => {
                   const mins = Math.max(
                     1,
                     Math.floor((currentTimeMs - post.timestamp) / 60000)
@@ -181,18 +188,6 @@ export const SocialsView: React.FC<SocialsViewProps> = ({
                             </>
                           )}
                           <span aria-hidden="true">·</span>
-                          <span
-                            className={
-                              post.bias === 'Bullish'
-                                ? 'text-[#10B981]'
-                                : post.bias === 'Bearish'
-                                ? 'text-[#EF4444]'
-                                : 'text-[#8B97A8]'
-                            }
-                          >
-                            {post.bias} Bias
-                          </span>
-                          <span aria-hidden="true">·</span>
                           <span>{timeStr}</span>
                         </div>
 
@@ -205,10 +200,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({
                         </a>
                       </div>
 
-                      <h4 className="text-sm font-semibold text-white">
-                        {post.headline}
-                      </h4>
-                      <p className="text-xs leading-relaxed text-[#A8B4C4] whitespace-pre-wrap">
+                      <p className="text-xs leading-relaxed text-[#C5D0DF] whitespace-pre-wrap">
                         {post.body}
                       </p>
 
@@ -257,8 +249,9 @@ export const SocialsView: React.FC<SocialsViewProps> = ({
                     </article>
                   );
                 })}
-              </div>
-            )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="lg:col-span-5 space-y-5">
