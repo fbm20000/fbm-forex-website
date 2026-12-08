@@ -2987,8 +2987,40 @@ export async function dispatchOwnerAlerts(options: {
             };
             if (inviteResp.ok && inviteJson.ok && inviteJson.result?.invite_link) {
               generatedVipInviteLink = inviteJson.result.invite_link;
-            } else if (inviteJson.description) {
-              vipTelegramError = String(inviteJson.description).slice(0, 180);
+            } else {
+              const exportResp = await fetch(`${tgBase}/exportChatInviteLink`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  chat_id: resolvedVipChatId,
+                }),
+                signal: AbortSignal.timeout(4500),
+              });
+              const exportJson = (await exportResp.json().catch(() => ({}))) as {
+                ok?: boolean;
+                result?: string;
+                description?: string;
+              };
+              if (exportResp.ok && exportJson.ok && typeof exportJson.result === 'string') {
+                generatedVipInviteLink = exportJson.result;
+              } else {
+                const chatInfoResp = await fetch(`${tgBase}/getChat?chat_id=${encodeURIComponent(resolvedVipChatId)}`, {
+                  signal: AbortSignal.timeout(4000),
+                });
+                const chatInfoJson = (await chatInfoResp.json().catch(() => ({}))) as {
+                  ok?: boolean;
+                  result?: { invite_link?: string; username?: string };
+                };
+                if (chatInfoResp.ok && chatInfoJson.ok && chatInfoJson.result?.invite_link) {
+                  generatedVipInviteLink = chatInfoJson.result.invite_link;
+                } else if (chatInfoJson.result?.username) {
+                  generatedVipInviteLink = `https://t.me/${chatInfoJson.result.username.replace(/^@+/, '')}`;
+                } else {
+                  vipTelegramError = String(
+                    exportJson.description || inviteJson.description || 'Unable to create VIP invite link'
+                  ).slice(0, 180);
+                }
+              }
             }
           } catch (err) {
             vipTelegramError =
