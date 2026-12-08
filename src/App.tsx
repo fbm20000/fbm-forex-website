@@ -2099,22 +2099,7 @@ export default function App() {
 
   const displayedTrades = resolvedFirestoreTrades;
 
-  const unlinkedTelegramReactions = useMemo(() => {
-    const linked = new Set<string>();
-    for (const t of firestoreTrades) {
-      for (const r of t.telegramMessageRefs ?? []) {
-        linked.add(r);
-      }
-    }
-    return Object.entries(telegramReactionsMap)
-      .filter(([ref, val]) => !linked.has(ref) && val.totalCount > 0)
-      .map(([ref, val]) => ({
-        ref,
-        totalCount: val.totalCount,
-        summary: val.summary || `${val.totalCount}`,
-      }))
-      .sort((a, b) => b.totalCount - a.totalCount);
-  }, [firestoreTrades, telegramReactionsMap]);
+
 
   const activeQuoteSymbolsKey = useMemo(() => {
     const syms = Array.from(
@@ -4185,90 +4170,7 @@ export default function App() {
     }
   };
 
-  const handleLinkTelegramRef = async (
-    trade: SharedTrade,
-    rawInput: string
-  ) => {
-    if (!isAdmin || !firebaseUser) return;
-    const trimmed = rawInput.trim();
-    if (!trimmed) return;
 
-    let normalizedRef: string | null = null;
-    const directMatch = trimmed.match(/^(free|vip):(\d{1,20})$/i);
-    if (directMatch) {
-      normalizedRef = `${directMatch[1].toLowerCase()}:${directMatch[2]}`;
-    } else {
-      const privateUrlMatch = trimmed.match(/t\.me\/c\/\d+\/(\d{1,20})/i);
-      const publicUrlMatch = trimmed.match(/t\.me\/[a-zA-Z0-9_]+\/(\d{1,20})/i);
-      const numMatch = trimmed.match(/^(\d{1,20})$/);
-      if (privateUrlMatch) {
-        normalizedRef = `${
-          trade.isVip || trade.telegramTarget === 'VIP_ONLY' ? 'vip' : 'free'
-        }:${privateUrlMatch[1]}`;
-      } else if (publicUrlMatch) {
-        normalizedRef = `free:${publicUrlMatch[1]}`;
-      } else if (numMatch) {
-        normalizedRef = `${
-          trade.isVip || trade.telegramTarget === 'VIP_ONLY' ? 'vip' : 'free'
-        }:${numMatch[1]}`;
-      }
-    }
-
-    if (!normalizedRef) {
-      showToast(
-        'Enter a valid Telegram link (t.me/.../38), post ID (38), or vip:38 / free:38.'
-      );
-      return;
-    }
-
-    const path = `sharedTrades/${trade.id}`;
-    const mergedRefs = Array.from(
-      new Set([...(trade.telegramMessageRefs ?? []), normalizedRef])
-    ).slice(-10);
-
-    const matchedReaction = telegramReactionsMap[normalizedRef];
-    let nextCount = 0;
-    const emojiTotals: Record<string, number> = {};
-    for (const ref of mergedRefs) {
-      const entry = telegramReactionsMap[ref];
-      if (!entry) continue;
-      nextCount += entry.totalCount;
-      if (Array.isArray(entry.breakdown) && entry.breakdown.length > 0) {
-        for (const item of entry.breakdown) {
-          if (item.emoji && item.count > 0) {
-            emojiTotals[item.emoji] = (emojiTotals[item.emoji] ?? 0) + item.count;
-          }
-        }
-      }
-    }
-    const nextSummary = Object.entries(emojiTotals)
-      .filter(([, cnt]) => cnt > 0)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
-      .map(([em, cnt]) => `${em} ${cnt}`)
-      .join(' · ')
-      .slice(0, 120);
-
-    try {
-      await updateDoc(doc(db, 'sharedTrades', trade.id), {
-        telegramMessageRefs: mergedRefs,
-        ...(nextCount > 0 || matchedReaction
-          ? {
-              telegramReactionCount: nextCount,
-              telegramReactionSummary: nextSummary,
-            }
-          : {}),
-        updatedAt: serverTimestamp(),
-      });
-      showToast(
-        matchedReaction
-          ? `Linked ${normalizedRef} (${matchedReaction.summary || matchedReaction.totalCount}) to ${trade.symbol}`
-          : `Linked Telegram post ${normalizedRef} to ${trade.symbol}`
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
-    }
-  };
 
   const handleUpdateStatusRef = useRef(handleUpdateStatus);
   handleUpdateStatusRef.current = handleUpdateStatus;
@@ -6485,9 +6387,7 @@ export default function App() {
             }}
             onSetupTelegramWebhook={handleSetupTelegramWebhook}
             telegramReactionSyncMeta={telegramReactionSyncMeta}
-            unlinkedTelegramReactions={unlinkedTelegramReactions}
-            onLinkTelegramPost={handleLinkTelegramRef}
-            onSaveDraft={handleSaveDraft}
+                                    onSaveDraft={handleSaveDraft}
             onPublishDraft={handlePublishDraft}
             onDeleteDraft={handleDeleteDraft}
             onCreateDeskPost={handleCreateDeskPost}

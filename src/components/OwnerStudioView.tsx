@@ -212,12 +212,7 @@ interface OwnerStudioViewProps {
     lastPolledAt: number;
     error: string | null;
   } | null;
-  unlinkedTelegramReactions?: Array<{
-    ref: string;
-    totalCount: number;
-    summary: string;
-  }>;
-  onLinkTelegramPost?: (trade: SharedTrade, rawInput: string) => Promise<void>;
+
   onSaveDraft: (draft: {
     id?: string;
     symbol: string;
@@ -482,8 +477,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   onRefreshAlertStatus,
   onSetupTelegramWebhook,
   telegramReactionSyncMeta = null,
-  unlinkedTelegramReactions = [],
-  onLinkTelegramPost,
+
   onSaveDraft,
   onPublishDraft,
   onDeleteDraft,
@@ -530,9 +524,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     new Set()
   );
   const [expandAllClosedOwner, setExpandAllClosedOwner] = useState(false);
-  const [linkTargetByRef, setLinkTargetByRef] = useState<Record<string, string>>({});
-  const [tgLinkInputs, setTgLinkInputs] = useState<Record<string, string>>({});
-  const [linkingTgBusy, setLinkingTgBusy] = useState(false);
+
   const [dismissedTriggers, setDismissedTriggers] = useState<Record<string, string>>({});
 
   const prevTabRef = useRef<StudioTab>(activeTab);
@@ -2143,97 +2135,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
               </div>
             )}
 
-            {unlinkedTelegramReactions.length > 0 &&
-              liveTrades.length > 0 &&
-              onLinkTelegramPost && (
-                <div className="border border-[#38BDF8]/35 bg-[#0C1624] rounded-lg p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Send className="w-4 h-4 text-[#38BDF8] shrink-0" aria-hidden="true" />
-                      <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                        Telegram Reactions Waiting to Link ({unlinkedTelegramReactions.length})
-                      </h3>
-                    </div>
-                    <span className="text-[11px] text-[#A8B4C4]">
-                      Posts sent before tracking enabled need a one-time link; new alerts link automatically.
-                    </span>
-                  </div>
 
-                  <div className="divide-y divide-[#1A2B42]">
-                    {unlinkedTelegramReactions.map((item) => {
-                      const isVipRef = item.ref.startsWith('vip:');
-                      const postId = item.ref.split(':')[1] ?? item.ref;
-                      const defaultTrade =
-                        liveTrades.find((t) => (isVipRef ? t.isVip : !t.isVip)) ??
-                        liveTrades[0];
-                      const selectedTradeId =
-                        linkTargetByRef[item.ref] ?? defaultTrade?.id ?? '';
-
-                      return (
-                        <div
-                          key={item.ref}
-                          className="py-2.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span
-                              className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border ${
-                                isVipRef
-                                  ? 'bg-[#231A09] border-[#F59E0B]/40 text-[#F59E0B]'
-                                  : 'bg-[#0F1E30] border-[#38BDF8]/40 text-[#38BDF8]'
-                              }`}
-                            >
-                              {isVipRef ? `VIP Post #${postId}` : `Free Post #${postId}`}
-                            </span>
-                            <span className="font-mono font-semibold text-white">
-                              {item.summary}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <select
-                              value={selectedTradeId}
-                              onChange={(e) =>
-                                setLinkTargetByRef((prev) => ({
-                                  ...prev,
-                                  [item.ref]: e.target.value,
-                                }))
-                              }
-                              aria-label={`Select trade for Telegram post ${item.ref}`}
-                              className="bg-[#090C11] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs text-white outline-none max-w-[240px]"
-                            >
-                              {liveTrades.map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.symbol} {t.side} ({t.timeframe})
-                                  {t.isVip ? ' · VIP' : ''} · {statusText(t.status).label}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={linkingTgBusy || !selectedTradeId}
-                              onClick={async () => {
-                                const target = liveTrades.find(
-                                  (t) => t.id === selectedTradeId
-                                );
-                                if (!target) return;
-                                setLinkingTgBusy(true);
-                                try {
-                                  await onLinkTelegramPost(target, item.ref);
-                                } finally {
-                                  setLinkingTgBusy(false);
-                                }
-                              }}
-                              className="px-3 py-1.5 text-[11px] font-semibold bg-[#38BDF8] hover:bg-[#0EA5E9] disabled:opacity-50 text-[#090C11] rounded cursor-pointer whitespace-nowrap"
-                            >
-                              Link to Trade
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
 
             {liveTrades.length === 0 ? (
               <div className="border border-[#1E2532] bg-[#0D1118] rounded-lg p-12 text-center space-y-3">
@@ -3733,58 +3635,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             </pre>
                           )}
 
-                          {onLinkTelegramPost && (
-                            <div className="p-3 bg-[#090D14] border border-[#1C2738] rounded space-y-2 text-xs">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-white">
-                                  Telegram Post Reaction Sync
-                                </span>
-                                <span className="font-mono text-[11px] text-[#8B97A8]">
-                                  {trade.telegramMessageRefs &&
-                                  trade.telegramMessageRefs.length > 0
-                                    ? `Linked: ${trade.telegramMessageRefs.join(', ')}`
-                                    : 'No Telegram post linked yet'}
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <input
-                                  type="text"
-                                  value={tgLinkInputs[trade.id] ?? ''}
-                                  onChange={(e) =>
-                                    setTgLinkInputs((prev) => ({
-                                      ...prev,
-                                      [trade.id]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="Paste t.me/.../38 link, vip:38, free:142, or message ID"
-                                  className="flex-1 min-w-[200px] bg-[#0D1118] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#6E7B8F] outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={
-                                    linkingTgBusy || !(tgLinkInputs[trade.id] ?? '').trim()
-                                  }
-                                  onClick={async () => {
-                                    const raw = (tgLinkInputs[trade.id] ?? '').trim();
-                                    if (!raw) return;
-                                    setLinkingTgBusy(true);
-                                    try {
-                                      await onLinkTelegramPost(trade, raw);
-                                      setTgLinkInputs((prev) => ({
-                                        ...prev,
-                                        [trade.id]: '',
-                                      }));
-                                    } finally {
-                                      setLinkingTgBusy(false);
-                                    }
-                                  }}
-                                  className="px-3 py-1.5 text-xs font-semibold bg-[#131924] hover:bg-[#1B2434] border border-[#243044] disabled:opacity-50 text-[#38BDF8] rounded cursor-pointer whitespace-nowrap"
-                                >
-                                  Link TG Post
-                                </button>
-                              </div>
-                            </div>
-                          )}
+
 
                           {tradeUploadErr && (
                             <p className="text-xs text-[#EF4444]">{tradeUploadErr}</p>

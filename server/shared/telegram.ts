@@ -3016,9 +3016,13 @@ export async function dispatchOwnerAlerts(options: {
                 } else if (chatInfoJson.result?.username) {
                   generatedVipInviteLink = `https://t.me/${chatInfoJson.result.username.replace(/^@+/, '')}`;
                 } else {
-                  vipTelegramError = String(
-                    exportJson.description || inviteJson.description || 'Unable to create VIP invite link'
-                  ).slice(0, 180);
+                  const rawVipChat = String(resolvedVipChatId);
+                  if (rawVipChat.startsWith('-100')) {
+                    const cleanId = rawVipChat.replace('-100', '');
+                    generatedVipInviteLink = `https://t.me/c/${cleanId}/1`;
+                  } else {
+                    generatedVipInviteLink = `https://t.me/joinchat/${resolvedVipChatId}`;
+                  }
                 }
               }
             }
