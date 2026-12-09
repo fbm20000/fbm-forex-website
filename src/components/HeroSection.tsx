@@ -5,6 +5,7 @@ import {
   Bell,
   BellRing,
   LayoutDashboard,
+  Settings2,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ interface HeroSectionProps {
   soundAlertsEnabled?: boolean;
   browserAlertsEnabled?: boolean;
   onToggleSoundAlerts?: () => void;
+  onOpenAlertPreferences?: () => void;
   onRequestBrowserAlerts?: () => Promise<void>;
   onMarkAlertsRead?: () => void;
   onOpenOwnerStudio: () => void;
@@ -44,6 +46,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   soundAlertsEnabled = true,
   browserAlertsEnabled = false,
   onToggleSoundAlerts,
+  onOpenAlertPreferences,
   onRequestBrowserAlerts,
   onMarkAlertsRead,
   onOpenOwnerStudio,
@@ -141,6 +144,18 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                           Live Desk Alerts
                         </span>
                         <div className="flex items-center gap-2">
+                          {onOpenAlertPreferences && (
+                            <button
+                              type="button"
+                              onClick={onOpenAlertPreferences}
+                              aria-label="Open alert preferences"
+                              title="Alert preferences"
+                              className="inline-flex items-center gap-1 text-[11px] text-[#8B97A8] hover:text-white cursor-pointer"
+                            >
+                              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Preferences
+                            </button>
+                          )}
                           {onToggleSoundAlerts && (
                             <button
                               type="button"

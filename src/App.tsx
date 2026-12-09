@@ -52,6 +52,7 @@ import { PerformanceView } from './components/PerformanceView';
 import { SocialsView } from './components/SocialsView';
 import { Footer } from './components/Footer';
 import { AuthModal } from './components/AuthModal';
+import { AlertPreferencesModal } from './components/AlertPreferencesModal';
 import type { StudioTab } from './components/OwnerStudioView';
 import { INITIAL_SOCIALS } from './data/marketSeed';
 
@@ -72,6 +73,7 @@ const OwnerChatExpiryAlert = lazy(() =>
 );
 import {
   AlertDispatch,
+  AlertPreferences,
   AlertSubscriber,
   CampaignCategory,
   CampaignExecutionMode,
@@ -125,6 +127,11 @@ import {
   computeNextRunAtMs,
 } from './utils/scheduleMath';
 import { playDeskNotificationTone } from './utils/soundAlert';
+import {
+  DEFAULT_ALERT_PREFERENCES,
+  parseAlertPreferences,
+  shouldDeliverDeskAlert,
+} from './utils/alertPreferences';
 
 const ADMIN_EMAIL = 'ma12mobright@gmail.com';
 
@@ -355,6 +362,14 @@ export default function App() {
       typeof Notification !== 'undefined' && Notification.permission === 'granted'
   );
   const [deskAlerts, setDeskAlerts] = useState<DeskAlertFeedItem[]>([]);
+  const [alertPreferences, setAlertPreferences] = useState<AlertPreferences>(
+    DEFAULT_ALERT_PREFERENCES
+  );
+  const [alertPreferencesOpen, setAlertPreferencesOpen] = useState(false);
+  const [alertPreferencesLoadError, setAlertPreferencesLoadError] = useState<
+    string | null
+  >(null);
+  const firedEconomicAlertIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -368,6 +383,7 @@ export default function App() {
       toneKind: 'alert' | 'chat' = 'alert'
     ) => {
       setDeskAlerts((prev) => [{ ...item, read: false }, ...prev].slice(0, 20));
+      if (!shouldDeliverDeskAlert(item, alertPreferences)) return;
       if (soundAlertsEnabled) {
         playDeskNotificationTone(toneKind);
       }
@@ -384,7 +400,7 @@ export default function App() {
         }
       }
     },
-    [soundAlertsEnabled, browserAlertsEnabled]
+    [soundAlertsEnabled, browserAlertsEnabled, alertPreferences]
   );
 
   const handleToggleSoundAlerts = useCallback(() => {
@@ -471,6 +487,47 @@ export default function App() {
     setDeskAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
   }, []);
 
+  const handleSaveAlertPreferences = useCallback(
+    async (preferences: AlertPreferences) => {
+      if (!firebaseUser) throw new Error('Sign in before saving alert preferences.');
+      const path = `userProfiles/${firebaseUser.uid}/alertPreferences/settings`;
+      try {
+        const safePreferences = {
+          ...preferences,
+          symbols: preferences.symbols.slice(0, 30),
+        };
+        await setDoc(doc(db, 'userProfiles', firebaseUser.uid, 'alertPreferences', 'settings'), {
+          uid: firebaseUser.uid,
+          tradeAlerts: safePreferences.tradeAlerts,
+          updateAlerts: safePreferences.updateAlerts,
+          liveQaAlerts: safePreferences.liveQaAlerts,
+          economicAlerts: safePreferences.economicAlerts,
+          symbolsCsv: safePreferences.symbols.join(','),
+          quietHoursEnabled: safePreferences.quietHoursEnabled,
+          quietHoursStart: safePreferences.quietHoursStart,
+          quietHoursEnd: safePreferences.quietHoursEnd,
+          updatedAt: serverTimestamp(),
+        });
+        setAlertPreferences(safePreferences);
+        setAlertPreferencesLoadError(null);
+        showToast('Alert preferences saved.');
+      } catch (err) {
+        let detail = err instanceof Error ? err.message : '';
+        try {
+          handleFirestoreError(err, OperationType.WRITE, path);
+        } catch (loggedError) {
+          if (loggedError instanceof Error) detail = loggedError.message;
+        }
+        throw new Error(
+          detail.includes('Missing or insufficient permissions')
+            ? 'Publish the updated Firestore rules before saving alert preferences.'
+            : 'Unable to save alert preferences. Please try again.'
+        );
+      }
+    },
+    [firebaseUser, showToast]
+  );
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 5500);
@@ -533,6 +590,8 @@ export default function App() {
       checkedPostLikesRef.current.clear();
       if (!user) {
         setProfile(null);
+        setAlertPreferences(DEFAULT_ALERT_PREFERENCES);
+        setAlertPreferencesLoadError(null);
         setVipStatus(null);
         setVipExpiresAtMs(null);
         setVipPayloads({});
@@ -555,6 +614,23 @@ export default function App() {
       const profilePath = `userProfiles/${user.uid}`;
       try {
         const snap = await getDoc(doc(db, 'userProfiles', user.uid));
+        try {
+          const preferencesSnap = await getDoc(
+            doc(db, 'userProfiles', user.uid, 'alertPreferences', 'settings')
+          );
+          setAlertPreferences(
+            preferencesSnap.exists()
+              ? parseAlertPreferences(preferencesSnap.data())
+              : DEFAULT_ALERT_PREFERENCES
+          );
+          setAlertPreferencesLoadError(null);
+        } catch (err) {
+          console.error('Unable to load saved alert preferences:', err);
+          setAlertPreferences(DEFAULT_ALERT_PREFERENCES);
+          setAlertPreferencesLoadError(
+            'Saved alert preferences could not be loaded. Publish the updated Firestore rules to enable account sync.'
+          );
+        }
         if (snap.exists()) {
           const data = snap.data();
           setProfile({
@@ -731,6 +807,7 @@ export default function App() {
                 {
                   id: `trd_${r.id}_${Date.now()}`,
                   kind: 'TRADE',
+                  symbol: r.symbol,
                   title: `New ${r.isVip ? 'VIP ' : ''}${r.side} ${r.symbol}`,
                   detail: r.isVip
                     ? `VIP ${r.timeframe} setup published on the desk.`
@@ -740,7 +817,6 @@ export default function App() {
                 },
                 'alert'
               );
-              playDeskNotificationTone('alert');
             } else if (
               prev.status !== r.status ||
               prev.partialPips !== r.partialPips ||
@@ -765,6 +841,7 @@ export default function App() {
                 {
                   id: `upd_${r.id}_${Date.now()}`,
                   kind: 'UPDATE',
+                  symbol: r.symbol,
                   title: `${r.symbol} · ${statusLabel}`,
                   detail: r.notes,
                   href: '#trades',
@@ -772,7 +849,6 @@ export default function App() {
                 },
                 'alert'
               );
-              playDeskNotificationTone('chat');
             }
           });
         }
@@ -1017,15 +1093,10 @@ export default function App() {
           chatMsgHydratedRef.current = activeChatSession.id;
           seenChatMsgIdsRef.current = new Set(rows.map((r) => r.id));
         } else {
-          let played = false;
           rows.forEach((m) => {
             if (!seenChatMsgIdsRef.current.has(m.id)) {
               seenChatMsgIdsRef.current.add(m.id);
               if (m.senderId !== firebaseUser?.uid) {
-                if (!played && soundAlertsEnabled) {
-                  playDeskNotificationTone('chat');
-                  played = true;
-                }
                 if (m.senderRole === 'OWNER' && m.kind === 'MESSAGE') {
                   pushDeskAlert(
                     {
@@ -2355,6 +2426,40 @@ export default function App() {
       a.scheduledAt.localeCompare(b.scheduledAt)
     );
   }, [autoEvents, firestoreEvents]);
+
+  useEffect(() => {
+    const checkUpcomingEvents = () => {
+      const now = Date.now();
+      displayedEvents.forEach((event) => {
+        const scheduledAt = new Date(event.scheduledAt).getTime();
+        if (
+          event.impact !== 'HIGH' ||
+          event.actual ||
+          !Number.isFinite(scheduledAt) ||
+          scheduledAt <= now ||
+          scheduledAt - now > 15 * 60_000 ||
+          firedEconomicAlertIdsRef.current.has(event.id)
+        ) {
+          return;
+        }
+
+        firedEconomicAlertIdsRef.current.add(event.id);
+        pushDeskAlert({
+          id: `economic_${event.id}`,
+          kind: 'ECONOMIC',
+          symbol: event.currency,
+          title: `High-impact event soon: ${event.currency}`,
+          detail: `${event.title} is scheduled in 15 minutes or less.`,
+          href: '#top',
+          createdAt: now,
+        });
+      });
+    };
+
+    checkUpcomingEvents();
+    const interval = setInterval(checkUpcomingEvents, 30_000);
+    return () => clearInterval(interval);
+  }, [displayedEvents, pushDeskAlert]);
 
   const handleOpenAuth = (mode: 'login' | 'signup') => {
     setAuthError(null);
@@ -4228,6 +4333,7 @@ export default function App() {
           {
             id: `trig_${trade.id}_${metrics.trigger}_${Date.now()}`,
             kind: 'UPDATE',
+            symbol: trade.symbol,
             title: triggerTitle,
             detail: triggerBody,
             href: '#trades',
@@ -4252,6 +4358,18 @@ export default function App() {
 
           if (
             browserAlertsEnabled &&
+            shouldDeliverDeskAlert(
+              {
+                id: `trigger_check_${trade.id}`,
+                kind: 'UPDATE',
+                symbol: trade.symbol,
+                title: triggerTitle,
+                detail: triggerBody,
+                href: '#trades',
+                createdAt: Date.now(),
+              },
+              alertPreferences
+            ) &&
             typeof Notification !== 'undefined' &&
             Notification.permission === 'granted' &&
             document.visibilityState === 'visible'
@@ -4545,6 +4663,7 @@ export default function App() {
     resolvedFirestoreTrades,
     liveQuotes,
     browserAlertsEnabled,
+    alertPreferences,
     pushDeskAlert,
     showToast,
   ]);
@@ -6492,11 +6611,27 @@ export default function App() {
               soundAlertsEnabled={soundAlertsEnabled}
               browserAlertsEnabled={browserAlertsEnabled}
               onToggleSoundAlerts={handleToggleSoundAlerts}
+              onOpenAlertPreferences={() => setAlertPreferencesOpen(true)}
               onRequestBrowserAlerts={handleRequestBrowserAlerts}
               onMarkAlertsRead={handleMarkAlertsRead}
               onOpenOwnerStudio={openOwnerStudio}
               onOpenAuth={handleOpenAuth}
               onSignOut={handleSignOut}
+            />
+
+            <AlertPreferencesModal
+              isOpen={alertPreferencesOpen}
+              isSignedIn={Boolean(firebaseUser)}
+              preferences={alertPreferences}
+              loadError={alertPreferencesLoadError}
+              symbols={Array.from(
+                new Set(displayedTrades.map((trade) => trade.symbol))
+              )
+                .sort()
+                .slice(0, 30)}
+              onClose={() => setAlertPreferencesOpen(false)}
+              onOpenAuth={() => handleOpenAuth('signup')}
+              onSave={handleSaveAlertPreferences}
             />
 
             <SharedTradesView

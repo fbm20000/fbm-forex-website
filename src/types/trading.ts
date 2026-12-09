@@ -331,12 +331,24 @@ export interface LiveChatMessage {
 
 export interface DeskAlertFeedItem {
   id: string;
-  kind: 'TRADE' | 'UPDATE' | 'LIVE_QA' | 'POST';
+  kind: 'TRADE' | 'UPDATE' | 'LIVE_QA' | 'POST' | 'ECONOMIC';
   title: string;
   detail: string;
   href: string;
   createdAt: number;
   read: boolean;
+  symbol?: string;
+}
+
+export interface AlertPreferences {
+  tradeAlerts: boolean;
+  updateAlerts: boolean;
+  liveQaAlerts: boolean;
+  economicAlerts: boolean;
+  symbols: string[];
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
 }
 
 export type CampaignCategory =

@@ -18,3 +18,9 @@ View your app in AI Studio: https://ai.studio/apps/3537127e-86b0-450f-bc16-4caca
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## Firestore Security Rules
+
+Vercel deploys the application code, but does not publish Firestore security rules.
+When a change updates Firestore access, publish the repository's `firestore.rules`
+in Firebase Console under **Firestore Database → Rules** as a separate step.

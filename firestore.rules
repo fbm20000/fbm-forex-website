@@ -74,6 +74,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAlertPreferences(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'tradeAlerts', 'updateAlerts', 'liveQaAlerts', 'economicAlerts',
+          'symbolsCsv', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'tradeAlerts', 'updateAlerts', 'liveQaAlerts', 'economicAlerts',
+          'symbolsCsv', 'quietHoursEnabled', 'quietHoursStart', 'quietHoursEnd', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.tradeAlerts is bool
+        && data.updateAlerts is bool
+        && data.liveQaAlerts is bool
+        && data.economicAlerts is bool
+        && data.symbolsCsv is string && data.symbolsCsv.size() <= 800
+        && data.quietHoursEnabled is bool
+        && data.quietHoursStart is string && data.quietHoursStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.quietHoursEnd is string && data.quietHoursEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.updatedAt is timestamp;
+    }
+
     function isValidChannelFollow(data, userId, channelId) {
       return data.keys().hasAll(['uid', 'channelId', 'createdAt'])
         && data.keys().hasOnly(['uid', 'channelId', 'createdAt'])
@@ -537,6 +558,17 @@ service cloud.firestore {
           && isValidId(userId)
           && docId == 'info'
           && isValidPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /alertPreferences/{preferenceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && preferenceId == 'settings';
+        allow list: if false;
+        allow create, update: if isOwner(userId)
+          && isValidId(userId)
+          && preferenceId == 'settings'
+          && isValidAlertPreferences(incoming(), userId)
           && incoming().updatedAt == request.time;
         allow delete: if false;
       }
