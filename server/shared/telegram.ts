@@ -12,11 +12,14 @@ import type { VerifiedFirebaseUser } from './auth.js';
 import { OWNER_EMAIL } from './auth.js';
 import {
   canApproveVipJoinRequest,
+  consumeTelegramLinkChallenge,
   getVerifiedVipMember,
   getVipMemberForJoinRequest,
   isReusableVipJoinRequestLink,
   markVipWelcomeSent,
   saveVipJoinRequestLink,
+  TelegramAccountLinkError,
+  TelegramLinkTokenError,
 } from './firebaseAdmin.js';
 import type { VerifiedVipMember } from './firebaseAdmin.js';
 import {
@@ -31,6 +34,7 @@ import {
   isValidPublicHttpsUrl,
   resolvePublicSiteUrl,
 } from './http.js';
+import { getTelegramLinkTokenFromStart } from './telegramLinkToken.js';
 
 export interface TelegramSingleChatStats {
   memberCount: number | null;
@@ -984,7 +988,13 @@ async function captureTelegramMembershipUpdate(
         date?: number;
         text?: string;
         chat?: { id?: number | string; type?: string };
-        from?: { id?: number; username?: string; is_bot?: boolean };
+        from?: {
+          id?: number;
+          username?: string;
+          first_name?: string;
+          last_name?: string;
+          is_bot?: boolean;
+        };
       }
     | undefined;
   if (
@@ -995,6 +1005,74 @@ async function captureTelegramMembershipUpdate(
     typeof msg.from.id === 'number'
   ) {
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    const linkToken = getTelegramLinkTokenFromStart(text);
+    if (linkToken !== undefined) {
+      let replyText =
+        'This Telegram link is invalid, expired, or already used. Generate a new link from the website.';
+      if (linkToken && Number.isSafeInteger(msg.from.id) && msg.from.id > 0) {
+        const telegramUsername =
+          typeof msg.from.username === 'string' &&
+          /^[a-zA-Z0-9_]{5,32}$/.test(msg.from.username)
+            ? msg.from.username.toLowerCase()
+            : undefined;
+        const firstName =
+          typeof msg.from.first_name === 'string' &&
+          msg.from.first_name.trim()
+            ? msg.from.first_name.trim().slice(0, 64)
+            : 'Telegram user';
+        const lastName =
+          typeof msg.from.last_name === 'string' && msg.from.last_name.trim()
+            ? msg.from.last_name.trim().slice(0, 64)
+            : undefined;
+        try {
+          const account = await consumeTelegramLinkChallenge(
+            linkToken,
+            {
+              telegramUserId: String(msg.from.id),
+              username: telegramUsername,
+              firstName,
+              lastName,
+              allowsWriteToPm: true,
+              linkedAtMs: Date.now(),
+            }
+          );
+          replyText = `Telegram is connected to your FBM Forex account${
+            account.username ? ` as @${account.username}` : ''
+          }. You can return to the website.`;
+        } catch (err) {
+          if (err instanceof TelegramAccountLinkError) {
+            replyText =
+              'This Telegram account or website account is already linked elsewhere. Contact the website owner if you need help.';
+          } else if (!(err instanceof TelegramLinkTokenError)) {
+            throw err;
+          }
+        }
+      }
+
+      if (!tgToken) {
+        throw new Error('Telegram bot token is not configured for the webhook.');
+      }
+      const tgBase = `https://api.telegram.org/bot${encodeURIComponent(tgToken)}`;
+      const replyResponse = await fetch(`${tgBase}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: msg.chat.id,
+          text: replyText,
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      const replyJson = (await replyResponse.json().catch(() => ({}))) as {
+        ok?: boolean;
+      };
+      if (!replyResponse.ok || replyJson.ok !== true) {
+        throw new Error(
+          `Telegram account-link reply failed (HTTP ${replyResponse.status}).`
+        );
+      }
+      return;
+    }
+
     const startMatch = text.match(
       /^\/start(?:@\w+)?(?:\s+(?:vip_)?([a-zA-Z0-9_-]{6,128}))?/i
     );
@@ -1031,8 +1109,7 @@ async function captureTelegramMembershipUpdate(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: msg.from.id,
-          text: '✅ <b>FBM FOREX — TELEGRAM CONNECTED</b>\n\nYour Telegram account is now linked.\n\nWhen your VIP membership is approved, your private welcome message and 1-click VIP channel invite will be sent directly to you here.',
-          parse_mode: 'HTML',
+          text: 'Welcome to the FBM Forex bot. To securely connect this Telegram account to your website account, sign in on the website and use the Connect Telegram button.',
         }),
         signal: AbortSignal.timeout(4000),
       }).catch(() => null);

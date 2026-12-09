@@ -1,8 +1,10 @@
 import { authErrorStatus, verifyFirebaseToken } from './auth.js';
 import {
+  createTelegramLinkChallenge,
   getTelegramAccountLink,
   saveTelegramAccountLink,
   TelegramAccountLinkError,
+  TelegramLinkTokenError,
 } from './firebaseAdmin.js';
 import {
   jsonResponse,
@@ -42,6 +44,28 @@ export async function handleTelegramAuth(req: Request): Promise<Response> {
 
   const parsed = await parseJsonBody<unknown>(req);
   if (parsed.ok === false) return parsed.response;
+
+  if (
+    parsed.data &&
+    typeof parsed.data === 'object' &&
+    !Array.isArray(parsed.data) &&
+    (parsed.data as Record<string, unknown>).action === 'create-link-token'
+  ) {
+    try {
+      const challenge = await createTelegramLinkChallenge(firebaseUser.uid);
+      return jsonResponse(201, challenge);
+    } catch (err) {
+      return jsonResponse(
+        err instanceof TelegramLinkTokenError ? err.statusCode : 503,
+        {
+          error:
+            err instanceof TelegramLinkTokenError
+              ? err.message
+              : 'Unable to start Telegram account linking.',
+        }
+      );
+    }
+  }
 
   let verifiedAccount;
   try {

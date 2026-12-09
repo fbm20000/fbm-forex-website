@@ -1,8 +1,13 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { FIREBASE_PROJECT_ID } from './auth.js';
 import type { TelegramLinkedAccount } from '../../src/types/trading.js';
+import {
+  createTelegramLinkToken,
+  getTelegramLinkTokenState,
+  hashTelegramLinkToken,
+} from './telegramLinkToken.js';
 
 interface FirebaseServiceAccountJson {
   project_id?: unknown;
@@ -75,6 +80,36 @@ export class TelegramAccountLinkError extends Error {
     super(message);
     this.name = 'TelegramAccountLinkError';
   }
+}
+
+export class TelegramLinkTokenError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number
+  ) {
+    super(message);
+    this.name = 'TelegramLinkTokenError';
+  }
+}
+
+export async function createTelegramLinkChallenge(
+  firebaseUid: string
+): Promise<{ token: string; expiresAtMs: number }> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid)) {
+    throw new TelegramLinkTokenError('Invalid website account.', 400);
+  }
+
+  const { token, tokenHash, expiresAtMs } = createTelegramLinkToken();
+  await getFirebaseAdminFirestore()
+    .collection('telegramLinkTokens')
+    .doc(tokenHash)
+    .create({
+      uid: firebaseUid,
+      expiresAtMs,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+  return { token, expiresAtMs };
 }
 
 export interface VerifiedVipMember {
@@ -163,6 +198,77 @@ function accountFromData(
   };
 }
 
+async function saveTelegramAccountLinkInTransaction(
+  db: Firestore,
+  transaction: Transaction,
+  firebaseUid: string,
+  account: TelegramLinkedAccount
+): Promise<TelegramLinkedAccount> {
+  const uidRef = db.collection('telegramUserLinks').doc(firebaseUid);
+  const telegramRef = db
+    .collection('telegramAccounts')
+    .doc(account.telegramUserId);
+  const vipRef = db.collection('vipMembers').doc(firebaseUid);
+  const [existingTelegramLink, existingUidLink, vipMember] = await Promise.all([
+    transaction.get(telegramRef),
+    transaction.get(uidRef),
+    transaction.get(vipRef),
+  ]);
+
+  if (
+    existingTelegramLink.exists &&
+    existingTelegramLink.get('uid') !== firebaseUid
+  ) {
+    throw new TelegramAccountLinkError(
+      'This Telegram account is already linked to another website account.',
+      409
+    );
+  }
+
+  const existingUserId = existingUidLink.get('telegramUserId');
+  if (
+    existingUidLink.exists &&
+    typeof existingUserId === 'string' &&
+    existingUserId !== account.telegramUserId
+  ) {
+    throw new TelegramAccountLinkError(
+      'This website account is already linked to a different Telegram account. Contact the owner to change it.',
+      409
+    );
+  }
+
+  const storedLinkedAt = existingUidLink.get('linkedAtMs');
+  const linkedAccount = {
+    ...account,
+    linkedAtMs:
+      typeof storedLinkedAt === 'number' ? storedLinkedAt : account.linkedAtMs,
+  };
+  const linkData = {
+    uid: firebaseUid,
+    telegramUserId: linkedAccount.telegramUserId,
+    ...(linkedAccount.username ? { username: linkedAccount.username } : {}),
+    firstName: linkedAccount.firstName,
+    ...(linkedAccount.lastName ? { lastName: linkedAccount.lastName } : {}),
+    allowsWriteToPm: linkedAccount.allowsWriteToPm,
+    linkedAtMs: linkedAccount.linkedAtMs,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  transaction.set(uidRef, linkData);
+  transaction.set(telegramRef, linkData);
+  if (vipMember.exists) {
+    transaction.update(vipRef, {
+      telegramUserId: account.telegramUserId,
+      ...(account.username
+        ? { telegramUsername: `@${account.username}`.slice(0, 60) }
+        : { telegramUsername: FieldValue.delete() }),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+
+  return linkedAccount;
+}
+
 export async function getTelegramAccountLink(
   firebaseUid: string
 ): Promise<TelegramLinkedAccount | null> {
@@ -171,6 +277,86 @@ export async function getTelegramAccountLink(
     .doc(firebaseUid)
     .get();
   return doc.exists ? accountFromData(doc.data() ?? {}) : null;
+}
+
+export async function consumeTelegramLinkChallenge(
+  token: string,
+  account: TelegramLinkedAccount,
+  nowMs = Date.now()
+): Promise<TelegramLinkedAccount> {
+  const db = getFirebaseAdminFirestore();
+  const tokenRef = db
+    .collection('telegramLinkTokens')
+    .doc(hashTelegramLinkToken(token));
+  let linkedAccount: TelegramLinkedAccount | null = null;
+
+  await db.runTransaction(async (transaction) => {
+    const tokenDoc = await transaction.get(tokenRef);
+    if (!tokenDoc.exists) {
+      throw new TelegramLinkTokenError(
+        'The Telegram link is invalid or expired. Generate a new link from the website.',
+        410
+      );
+    }
+
+    const challenge = tokenDoc.data() ?? {};
+    const state = getTelegramLinkTokenState(
+      challenge,
+      account.telegramUserId,
+      nowMs
+    );
+    if (state === 'invalid' || state === 'expired' || state === 'used') {
+      throw new TelegramLinkTokenError(
+        'The Telegram link is invalid, expired, or already used. Generate a new link from the website.',
+        state === 'invalid' ? 400 : 410
+      );
+    }
+
+    const firebaseUid = challenge.uid as string;
+    if (state === 'replay') {
+      const uidLinkRef = db.collection('telegramUserLinks').doc(firebaseUid);
+      const telegramLinkRef = db
+        .collection('telegramAccounts')
+        .doc(account.telegramUserId);
+      const [uidLink, telegramLink] = await Promise.all([
+        transaction.get(uidLinkRef),
+        transaction.get(telegramLinkRef),
+      ]);
+      const savedAccount = uidLink.exists
+        ? accountFromData(uidLink.data() ?? {})
+        : null;
+      if (
+        !savedAccount ||
+        uidLink.get('uid') !== firebaseUid ||
+        uidLink.get('telegramUserId') !== account.telegramUserId ||
+        !telegramLink.exists ||
+        telegramLink.get('uid') !== firebaseUid
+      ) {
+        throw new TelegramLinkTokenError(
+          'The Telegram link has already been used.',
+          410
+        );
+      }
+      linkedAccount = savedAccount;
+      return;
+    }
+
+    linkedAccount = await saveTelegramAccountLinkInTransaction(
+      db,
+      transaction,
+      firebaseUid,
+      account
+    );
+    transaction.update(tokenRef, {
+      consumedAtMs: nowMs,
+      consumedByTelegramUserId: account.telegramUserId,
+    });
+  });
+
+  if (!linkedAccount) {
+    throw new Error('Telegram account link could not be completed.');
+  }
+  return linkedAccount;
 }
 
 export async function getVerifiedVipMember(
@@ -309,65 +495,13 @@ export async function saveTelegramAccountLink(
   account: TelegramLinkedAccount
 ): Promise<TelegramLinkedAccount> {
   const db = getFirebaseAdminFirestore();
-  const uidRef = db.collection('telegramUserLinks').doc(firebaseUid);
-  const telegramRef = db
-    .collection('telegramAccounts')
-    .doc(account.telegramUserId);
-  const vipRef = db.collection('vipMembers').doc(firebaseUid);
-
   await db.runTransaction(async (transaction) => {
-    const existingTelegramLink = await transaction.get(telegramRef);
-    const existingUidLink = await transaction.get(uidRef);
-    const vipMember = await transaction.get(vipRef);
-
-    if (
-      existingTelegramLink.exists &&
-      existingTelegramLink.get('uid') !== firebaseUid
-    ) {
-      throw new TelegramAccountLinkError(
-        'This Telegram account is already linked to another website account.',
-        409
-      );
-    }
-
-    const existingUserId = existingUidLink.get('telegramUserId');
-    if (
-      existingUidLink.exists &&
-      typeof existingUserId === 'string' &&
-      existingUserId !== account.telegramUserId
-    ) {
-      throw new TelegramAccountLinkError(
-        'This website account is already linked to a different Telegram account. Contact the owner to change it.',
-        409
-      );
-    }
-
-    const storedLinkedAt = existingUidLink.get('linkedAtMs');
-    const linkedAtMs =
-      typeof storedLinkedAt === 'number' ? storedLinkedAt : account.linkedAtMs;
-    const linkedAccount = { ...account, linkedAtMs };
-    const linkData = {
-      uid: firebaseUid,
-      telegramUserId: linkedAccount.telegramUserId,
-      ...(linkedAccount.username ? { username: linkedAccount.username } : {}),
-      firstName: linkedAccount.firstName,
-      ...(linkedAccount.lastName ? { lastName: linkedAccount.lastName } : {}),
-      allowsWriteToPm: linkedAccount.allowsWriteToPm,
-      linkedAtMs: linkedAccount.linkedAtMs,
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-
-    transaction.set(uidRef, linkData);
-    transaction.set(telegramRef, linkData);
-    if (vipMember.exists) {
-      transaction.update(vipRef, {
-        telegramUserId: account.telegramUserId,
-        ...(account.username
-          ? { telegramUsername: `@${account.username}`.slice(0, 60) }
-          : { telegramUsername: FieldValue.delete() }),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
+    await saveTelegramAccountLinkInTransaction(
+      db,
+      transaction,
+      firebaseUid,
+      account
+    );
   });
 
   return getTelegramAccountLink(firebaseUid).then((saved) => {
