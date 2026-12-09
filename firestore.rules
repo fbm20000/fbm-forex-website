@@ -1,0 +1,995 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'ma12mobright@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdminEmail() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isVipMember() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/vipMembers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data.status == 'APPROVED'
+        && (
+          !('expiresAtMs' in get(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data)
+          || get(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data.expiresAtMs == 0
+          || request.time.toMillis() < get(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data.expiresAtMs
+        );
+    }
+
+    // 3. Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'traderHandle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'traderHandle', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.traderHandle is string && data.traderHandle.size() >= 2 && data.traderHandle.size() <= 40
+        && data.traderHandle.matches('^[a-zA-Z0-9_\\.]+$')
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannelFollow(data, userId, channelId) {
+      return data.keys().hasAll(['uid', 'channelId', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'channelId', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.channelId is string && data.channelId == channelId && isValidId(data.channelId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSharedTrade(data, tradeId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'symbol', 'side', 'timeframe',
+          'entryPrice', 'stopLoss', 'riskPct', 'status',
+          'setupType', 'notes', 'likesCount', 'copiedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'symbol', 'side', 'orderType', 'timeframe',
+          'entryPrice', 'stopLoss', 'tp1', 'tp2', 'riskPct', 'status',
+          'setupType', 'notes', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
+          'likesCount', 'copiedCount', 'resultPips', 'partialPips', 'timelineCount',
+          'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled', 'autoProfitPips',
+          'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled', 'autoNearTpBufferPips',
+          'telegramMessageRefs', 'telegramReactionCount', 'telegramReactionSummary',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == tradeId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
+        && data.side in ['BUY', 'SELL']
+        && (!('orderType' in data) || data.orderType in ['OFF', 'MARKET', 'LIMIT'])
+        && data.timeframe in ['5m', '15m', '1H', '4H', '1D']
+        && data.entryPrice is string && data.entryPrice.size() >= 1 && data.entryPrice.size() <= 24
+        && data.stopLoss is string && data.stopLoss.size() >= 1 && data.stopLoss.size() <= 24
+        && (!('tp1' in data) || (data.tp1 is string && data.tp1.size() >= 1 && data.tp1.size() <= 24))
+        && (!('tp2' in data) || (data.tp2 is string && data.tp2.size() >= 1 && data.tp2.size() <= 24))
+        && (('tp1' in data && data.tp1 is string && data.tp1.size() >= 1)
+          || ('tp2' in data && data.tp2 is string && data.tp2.size() >= 1))
+        && data.riskPct is string && data.riskPct.size() >= 1 && data.riskPct.size() <= 16
+        && data.status in ['ACTIVE', 'IN_PROFIT', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS']
+        && data.setupType in ['High Conviction', 'Swing Setup', 'Intraday Scalp', 'Breakout', 'Off']
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 1000
+        && (!('snapshotUrl' in data) || (data.snapshotUrl is string && data.snapshotUrl.size() <= 500))
+        && (!('outcomeImageUrl' in data) || (data.outcomeImageUrl is string && data.outcomeImageUrl.size() <= 500))
+        && (!('isVip' in data) || data.isVip is bool)
+        && data.likesCount is number && data.likesCount >= 0
+        && data.copiedCount is number && data.copiedCount >= 0
+        && (!('resultPips' in data) || (data.resultPips is number && data.resultPips >= -10000 && data.resultPips <= 10000))
+        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -10000 && data.partialPips <= 10000))
+        && (!('timelineCount' in data) || (data.timelineCount is number && data.timelineCount >= 0 && data.timelineCount <= 500))
+        && (!('autoTriggerAlerts' in data) || data.autoTriggerAlerts is bool)
+        && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
+        && (!('autoProfitAlertEnabled' in data) || data.autoProfitAlertEnabled is bool)
+        && (!('autoProfitPips' in data) || (data.autoProfitPips is number && data.autoProfitPips > 0 && data.autoProfitPips <= 10000))
+        && (!('autoProfitMoveSlBe' in data) || data.autoProfitMoveSlBe is bool)
+        && (!('autoTp1MoveSlBe' in data) || data.autoTp1MoveSlBe is bool)
+        && (!('autoNearTp1Enabled' in data) || data.autoNearTp1Enabled is bool)
+        && (!('autoNearTp2Enabled' in data) || data.autoNearTp2Enabled is bool)
+        && (!('autoNearTpBufferPips' in data) || (data.autoNearTpBufferPips is number && data.autoNearTpBufferPips > 0 && data.autoNearTpBufferPips <= 5000))
+        && (!('telegramMessageRefs' in data) || (data.telegramMessageRefs is list && data.telegramMessageRefs.size() <= 10))
+        && (!('telegramReactionCount' in data) || (data.telegramReactionCount is number && data.telegramReactionCount >= 0 && data.telegramReactionCount <= 1000000))
+        && (!('telegramReactionSummary' in data) || (data.telegramReactionSummary is string && data.telegramReactionSummary.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeTimelineEvent(data, tradeId, eventId) {
+      return data.keys().hasAll([
+          'id', 'tradeId', 'authorId', 'kind', 'status', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tradeId', 'authorId', 'kind', 'status', 'note',
+          'pips', 'partialPips', 'movedToBreakeven', 'imageUrl', 'createdAt'
+        ])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.tradeId is string && data.tradeId == tradeId && isValidId(data.tradeId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.kind in ['PUBLISHED', 'RUNNING', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS', 'LEVELS_EDITED', 'REOPENED']
+        && data.status in ['ACTIVE', 'IN_PROFIT', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS']
+        && data.note is string && data.note.size() >= 1 && data.note.size() <= 1000
+        && (!('pips' in data) || (data.pips is number && data.pips >= -10000 && data.pips <= 10000))
+        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -10000 && data.partialPips <= 10000))
+        && (!('movedToBreakeven' in data) || data.movedToBreakeven is bool)
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVipPayload(data, tradeId) {
+      return data.keys().hasAll([
+          'id', 'tradeId', 'entryPrice', 'stopLoss', 'notes', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tradeId', 'entryPrice', 'stopLoss', 'tp1', 'tp2',
+          'notes', 'snapshotUrl', 'outcomeImageUrl', 'timeline', 'updatedAt'
+        ])
+        && data.id is string && data.id == tradeId && isValidId(data.id)
+        && data.tradeId is string && data.tradeId == tradeId && isValidId(data.tradeId)
+        && data.entryPrice is string && data.entryPrice.size() >= 1 && data.entryPrice.size() <= 24
+        && data.stopLoss is string && data.stopLoss.size() >= 1 && data.stopLoss.size() <= 24
+        && (!('tp1' in data) || (data.tp1 is string && data.tp1.size() >= 1 && data.tp1.size() <= 24))
+        && (!('tp2' in data) || (data.tp2 is string && data.tp2.size() >= 1 && data.tp2.size() <= 24))
+        && (('tp1' in data && data.tp1 is string && data.tp1.size() >= 1)
+          || ('tp2' in data && data.tp2 is string && data.tp2.size() >= 1))
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 1000
+        && (!('snapshotUrl' in data) || (data.snapshotUrl is string && data.snapshotUrl.size() <= 500))
+        && (!('outcomeImageUrl' in data) || (data.outcomeImageUrl is string && data.outcomeImageUrl.size() <= 500))
+        && (!('timeline' in data) || (data.timeline is list && data.timeline.size() <= 30 && (data.timeline.size() == 0 || data.timeline[0] is map)))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVipMember(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'traderHandle', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'traderHandle', 'status', 'requestNote',
+          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId', 'telegramInviteLink', 'telegramWelcomeSentAt', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.traderHandle is string && data.traderHandle.size() >= 2 && data.traderHandle.size() <= 40
+        && data.status in ['PENDING', 'APPROVED', 'REVOKED', 'EXPIRED']
+        && (!('requestNote' in data) || (data.requestNote is string && data.requestNote.size() <= 300))
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0))
+        && (!('inviteCodeId' in data) || (data.inviteCodeId is string && data.inviteCodeId.matches('^[A-Z0-9_\\-]{4,32}$')))
+        && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 60))
+        && (!('telegramUserId' in data) || (data.telegramUserId is string && data.telegramUserId.size() <= 32))
+        && (!('telegramInviteLink' in data) || (data.telegramInviteLink is string && data.telegramInviteLink.size() <= 200))
+        && (!('telegramWelcomeSentAt' in data) || (data.telegramWelcomeSentAt is number && data.telegramWelcomeSentAt >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVipInvite(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'durationDays', 'used', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'durationDays', 'expiresAtMs', 'used', 'usedByUid', 'usedByHandle', 'usedAt', 'createdBy', 'createdAt'
+        ])
+        && data.code is string && data.code == codeId && data.code.matches('^[A-Z0-9_\\-]{4,32}$')
+        && data.durationDays is number && data.durationDays >= 0 && data.durationDays <= 3650
+        && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0))
+        && data.used is bool
+        && (!('usedByUid' in data) || (data.usedByUid is string && isValidId(data.usedByUid)))
+        && (!('usedByHandle' in data) || (data.usedByHandle is string && data.usedByHandle.size() <= 40))
+        && (!('usedAt' in data) || data.usedAt is timestamp)
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isRedeemingValidInvite(data, userId) {
+      return ('inviteCodeId' in data)
+        && data.inviteCodeId is string
+        && isValidId(data.inviteCodeId)
+        && exists(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId))
+        && get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.used == false
+        && (
+          !('expiresAtMs' in get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data)
+          || get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.expiresAtMs == 0
+          || request.time.toMillis() < get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.expiresAtMs
+        )
+        && existsAfter(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId))
+        && getAfter(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.used == true
+        && getAfter(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.usedByUid == userId
+        && (
+          (get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.durationDays == 0 && (!('expiresAtMs' in data) || data.expiresAtMs == 0))
+          || (
+            get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.durationDays > 0
+            && ('expiresAtMs' in data)
+            && data.expiresAtMs is number
+            && data.expiresAtMs >= request.time.toMillis()
+            && data.expiresAtMs <= request.time.toMillis() + get(/databases/$(database)/documents/vipInvites/$(data.inviteCodeId)).data.durationDays * 86400000 + 60000
+          )
+        );
+    }
+
+    function isValidTraderJournalEntry(data, userId, tradeId) {
+      return data.keys().hasAll([
+          'uid', 'tradeId', 'symbol', 'side', 'timeframe',
+          'bookmarked', 'taken', 'outcome', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'tradeId', 'symbol', 'side', 'timeframe',
+          'bookmarked', 'taken', 'outcome', 'personalPips', 'lotSize', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.tradeId is string && data.tradeId == tradeId && isValidId(data.tradeId)
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
+        && data.side in ['BUY', 'SELL']
+        && data.timeframe in ['5m', '15m', '1H', '4H', '1D']
+        && data.bookmarked is bool
+        && data.taken is bool
+        && data.outcome in ['OPEN', 'WIN', 'LOSS', 'BREAKEVEN']
+        && (!('personalPips' in data) || (data.personalPips is number && data.personalPips >= -10000 && data.personalPips <= 10000))
+        && (!('lotSize' in data) || (data.lotSize is string && data.lotSize.size() <= 20))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerDraft(data, draftId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'symbol', 'side', 'timeframe',
+          'setupType', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'symbol', 'side', 'orderType', 'timeframe',
+          'entryPrice', 'stopLoss', 'tp1', 'tp2', 'riskPct',
+          'setupType', 'notes', 'privateNote', 'snapshotUrl',
+          'outcomeImageUrl', 'isVip', 'telegramTarget', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == draftId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
+        && data.side in ['BUY', 'SELL']
+        && (!('orderType' in data) || data.orderType in ['OFF', 'MARKET', 'LIMIT'])
+        && data.timeframe in ['5m', '15m', '1H', '4H', '1D']
+        && (!('entryPrice' in data) || (data.entryPrice is string && data.entryPrice.size() <= 24))
+        && (!('stopLoss' in data) || (data.stopLoss is string && data.stopLoss.size() <= 24))
+        && (!('tp1' in data) || (data.tp1 is string && data.tp1.size() <= 24))
+        && (!('tp2' in data) || (data.tp2 is string && data.tp2.size() <= 24))
+        && (!('riskPct' in data) || (data.riskPct is string && data.riskPct.size() <= 16))
+        && data.setupType in ['High Conviction', 'Swing Setup', 'Intraday Scalp', 'Breakout', 'Off']
+        && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 1000
+        && (!('privateNote' in data) || (data.privateNote is string && data.privateNote.size() <= 1000))
+        && (!('snapshotUrl' in data) || (data.snapshotUrl is string && data.snapshotUrl.size() <= 500))
+        && (!('outcomeImageUrl' in data) || (data.outcomeImageUrl is string && data.outcomeImageUrl.size() <= 500))
+        && (!('isVip' in data) || data.isVip is bool)
+        && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeskPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'channelPlatform', 'symbol',
+          'body', 'likesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'channelPlatform', 'symbol', 'timeframe',
+          'headline', 'body', 'bias', 'imageUrl', 'scheduledPublishAt',
+          'isScheduled', 'notifyTelegram', 'telegramTarget',
+          'likesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == postId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.channelPlatform in ['Telegram', 'YouTube', 'X', 'Instagram', 'TradingView', 'Discord']
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
+        && (!('timeframe' in data) || data.timeframe in ['5m', '15m', '30m', '1H', '4H', '1D', '1W'])
+        && (!('headline' in data) || (data.headline is string && data.headline.size() <= 140))
+        && data.body is string && data.body.size() >= 3 && data.body.size() <= 1000
+        && (!('bias' in data) || data.bias in ['Bullish', 'Bearish', 'Neutral'])
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*')))
+        && (!('scheduledPublishAt' in data) || (data.scheduledPublishAt is number && data.scheduledPublishAt > 0))
+        && (!('isScheduled' in data) || data.isScheduled is bool)
+        && (!('notifyTelegram' in data) || data.notifyTelegram is bool)
+        && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
+        && data.likesCount is number && data.likesCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEconomicEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id', 'currency', 'impact', 'title', 'scheduledAt', 'pauseTrading', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'currency', 'impact', 'title', 'scheduledAt',
+          'forecast', 'previous', 'actual', 'actualTone', 'pauseTrading', 'updatedAt'
+        ])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.currency in ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'CHF', 'ALL']
+        && data.impact in ['HIGH', 'MEDIUM']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.scheduledAt is string && data.scheduledAt.size() >= 10 && data.scheduledAt.size() <= 40
+        && (!('forecast' in data) || (data.forecast is string && data.forecast.size() <= 32))
+        && (!('previous' in data) || (data.previous is string && data.previous.size() <= 32))
+        && (!('actual' in data) || (data.actual is string && data.actual.size() <= 32))
+        && (!('actualTone' in data) || data.actualTone in ['BEAT', 'MISS', 'INLINE'])
+        && data.pauseTrading is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeLike(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialChannel(data, channelId) {
+      return data.keys().hasAll(['id', 'platform', 'handle', 'url', 'description', 'followers', 'cadence', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'platform', 'handle', 'url', 'description', 'followers', 'cadence', 'updatedAt'])
+        && data.id is string && data.id == channelId && isValidId(data.id)
+        && data.platform in ['Telegram', 'YouTube', 'X', 'Instagram', 'TradingView', 'Discord']
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 80
+        && data.url is string && data.url.size() >= 8 && data.url.size() <= 300
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && data.followers is number && data.followers >= 0
+        && data.cadence is string && data.cadence.size() >= 1 && data.cadence.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriber(data, subId) {
+      return data.keys().hasAll(['id', 'email', 'createdAt'])
+        && data.keys().hasOnly(['id', 'email', 'createdAt'])
+        && data.id is string && data.id == subId && isValidId(data.id)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAlertDispatch(data, dispatchId) {
+      return data.keys().hasAll([
+          'id', 'symbol', 'headline', 'telegramStatus', 'emailStatus', 'recipientCount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tradeId', 'symbol', 'headline', 'telegramStatus', 'emailStatus', 'recipientCount', 'createdAt'
+        ])
+        && data.id is string && data.id == dispatchId && isValidId(data.id)
+        && (!('tradeId' in data) || (data.tradeId is string && data.tradeId.size() <= 128))
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 20
+        && data.headline is string && data.headline.size() >= 2 && data.headline.size() <= 160
+        && data.telegramStatus in ['sent', 'not_configured', 'failed', 'skipped']
+        && data.emailStatus in ['sent', 'not_configured', 'failed', 'skipped']
+        && data.recipientCount is number && data.recipientCount >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLiveChatSession(data, sessionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerName', 'title', 'topic', 'durationMinutes',
+          'expiresAtMs', 'extensionCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerName', 'title', 'topic', 'durationMinutes',
+          'expiresAtMs', 'extensionCount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 60
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+        && data.topic is string && data.topic.size() >= 3 && data.topic.size() <= 300
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 480
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && data.extensionCount is number && data.extensionCount >= 0 && data.extensionCount <= 100
+        && data.status in ['LIVE', 'ENDED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveChatMessage(data, sessionId, messageId) {
+      return data.keys().hasAll([
+          'id', 'sessionId', 'senderId', 'senderName', 'senderRole', 'kind', 'body', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sessionId', 'senderId', 'senderName', 'senderRole',
+          'kind', 'body', 'replyToAuthor', 'replyToSnippet', 'imageUrl', 'createdAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && data.senderRole in ['OWNER', 'TRADER']
+        && data.kind in ['MESSAGE', 'SYSTEM']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 600
+        && (!('replyToAuthor' in data) || (data.replyToAuthor is string && data.replyToAuthor.size() <= 60))
+        && (!('replyToSnippet' in data) || (data.replyToSnippet is string && data.replyToSnippet.size() <= 140))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*')))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidScheduledCampaign(data, campaignId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'name', 'category', 'enabled', 'executionMode',
+          'frequency', 'intervalDays', 'dayOfWeek', 'timeOfDay', 'timezone',
+          'nextIndex', 'nextRunAtMs', 'totalSentCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'name', 'category', 'enabled', 'executionMode',
+          'frequency', 'intervalDays', 'dayOfWeek', 'timeOfDay', 'timezone',
+          'nextIndex', 'nextRunAtMs', 'lastSentAtMs', 'lastSentTitle',
+          'totalSentCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == campaignId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.category in ['BROKER_RECOMMENDATION', 'MOTIVATION', 'MARKET_NOTE', 'WEEKLY_RECAP']
+        && data.enabled is bool
+        && data.executionMode in ['EXTERNAL_24_7', 'APP_AUTO']
+        && data.frequency in ['WEEKLY', 'DAILY', 'EVERY_N_DAYS']
+        && data.intervalDays is number && data.intervalDays >= 1 && data.intervalDays <= 90
+        && data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.timeOfDay is string && data.timeOfDay.size() == 5 && data.timeOfDay.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.timezone is string && data.timezone.size() >= 2 && data.timezone.size() <= 64
+        && data.nextIndex is number && data.nextIndex >= 0 && data.nextIndex <= 1000
+        && data.nextRunAtMs is number && data.nextRunAtMs >= 0
+        && (!('lastSentAtMs' in data) || (data.lastSentAtMs is number && data.lastSentAtMs >= 0))
+        && (!('lastSentTitle' in data) || (data.lastSentTitle is string && data.lastSentTitle.size() <= 140))
+        && data.totalSentCount is number && data.totalSentCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledCampaignMessage(data, campaignId, messageId) {
+      return data.keys().hasAll([
+          'id', 'campaignId', 'authorId', 'title', 'body', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'campaignId', 'authorId', 'title', 'body', 'ctaLabel', 'ctaUrl',
+          'imageUrl', 'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.campaignId is string && data.campaignId == campaignId && isValidId(data.campaignId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 5 && data.body.size() <= 1500
+        && (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 48))
+        && (!('ctaUrl' in data) || (data.ctaUrl is string && data.ctaUrl.size() >= 8 && data.ctaUrl.size() <= 500 && data.ctaUrl.matches('^https://.*')))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() >= 8 && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*')))
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Connection Health Check & Admin Lookup
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+      allow list, write: if false;
+    }
+
+    // 5. Public Trader Profiles + Isolated Private PII + Followed Channels
+    match /userProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'traderHandle', 'photoUrl', 'updatedAt'])
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'info';
+        allow list: if false;
+        allow create, update: if isOwner(userId)
+          && isValidId(userId)
+          && docId == 'info'
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /follows/{channelId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(channelId);
+        allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(channelId)
+          && isValidChannelFollow(incoming(), userId, channelId)
+          && incoming().createdAt == request.time;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(channelId);
+        allow update: if false;
+      }
+
+      match /journal/{tradeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+        allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && isValidTraderJournalEntry(incoming(), userId, tradeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tradeId)
+          && isValidTraderJournalEntry(incoming(), userId, tradeId)
+          && incoming().uid == existing().uid
+          && incoming().tradeId == existing().tradeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tradeId);
+      }
+    }
+
+    // 6. Shared Trades (Owner-Only Create/Edit/Delete; Public Read; Verified User Likes & Copies)
+    match /sharedTrades/{tradeId} {
+      allow get: if isValidId(tradeId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(tradeId)
+        && isValidSharedTrade(incoming(), tradeId)
+        && incoming().authorId == request.auth.uid
+        && incoming().status == 'ACTIVE'
+        && incoming().likesCount == 0
+        && incoming().copiedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(tradeId)
+        && isValidSharedTrade(incoming(), tradeId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'resultPips', 'partialPips', 'notes', 'entryPrice', 'stopLoss', 'tp1', 'tp2',
+              'riskPct', 'setupType', 'orderType', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
+              'timelineCount', 'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled',
+              'autoProfitPips', 'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled',
+              'autoNearTpBufferPips', 'telegramMessageRefs', 'telegramReactionCount',
+              'telegramReactionSummary', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && (
+              (
+                incoming().likesCount == existing().likesCount + 1
+                && existsAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)/likes/$(request.auth.uid))
+              )
+              ||
+              (
+                incoming().likesCount == existing().likesCount - 1
+                && !existsAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)/likes/$(request.auth.uid))
+              )
+            )
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['copiedCount', 'updatedAt'])
+            && incoming().copiedCount == existing().copiedCount + 1
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(tradeId);
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(tradeId) && isValidId(userId);
+        allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(tradeId)
+          && isValidId(userId)
+          && exists(/databases/$(database)/documents/sharedTrades/$(tradeId))
+          && isValidTradeLike(incoming(), userId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.likesCount
+             == get(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.likesCount + 1;
+        allow delete: if isOwner(userId)
+          && isValidId(tradeId)
+          && isValidId(userId)
+          && exists(/databases/$(database)/documents/sharedTrades/$(tradeId))
+          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.likesCount
+             == get(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.likesCount - 1;
+        allow update: if false;
+      }
+
+      match /timeline/{eventId} {
+        allow get: if isValidId(tradeId) && isValidId(eventId);
+        allow list: if true;
+        allow create: if isAdmin()
+          && isValidId(tradeId)
+          && isValidId(eventId)
+          && isValidTradeTimelineEvent(incoming(), tradeId, eventId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/sharedTrades/$(tradeId))
+          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.isVip != true;
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(tradeId) && isValidId(eventId);
+      }
+    }
+
+    // 7. VIP Secret Payloads (Owner & Approved VIP Members Only)
+    match /vipPayloads/{tradeId} {
+      allow get: if (isAdmin() || isVipMember()) && isValidId(tradeId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create, update: if isAdmin()
+        && isValidId(tradeId)
+        && isValidVipPayload(incoming(), tradeId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(tradeId);
+    }
+
+    // 8. VIP Memberships (Self-request PENDING or Invite Redemption; Owner Approves/Revokes)
+    match /vipMembers/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidVipMember(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().status == 'PENDING'
+          || (incoming().status == 'APPROVED' && isRedeemingValidInvite(incoming(), userId))
+        );
+      allow update: if isValidId(userId)
+        && isValidVipMember(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().status == 'APPROVED'
+            && isRedeemingValidInvite(incoming(), userId)
+          )
+          || (
+            isOwner(userId)
+            && incoming().status == 'EXPIRED'
+            && existing().status == 'APPROVED'
+            && existing().expiresAtMs > 0
+            && request.time.toMillis() >= existing().expiresAtMs
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 8b. Single-Use VIP Invite Codes (Owner Creates/Lists/Deletes; Exact Get & Atomic Self-Redeem)
+    match /vipInvites/{codeId} {
+      allow get: if isVerifiedUser() && isValidId(codeId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create: if isAdmin()
+        && isValidId(codeId)
+        && isValidVipInvite(incoming(), codeId)
+        && incoming().used == false
+        && !('usedByUid' in incoming())
+        && !('usedAt' in incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(codeId)
+        && isValidVipInvite(incoming(), codeId)
+        && incoming().code == existing().code
+        && incoming().durationDays == existing().durationDays
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().used == false
+            && (
+              !('expiresAtMs' in existing())
+              || existing().expiresAtMs == 0
+              || request.time.toMillis() < existing().expiresAtMs
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByUid', 'usedByHandle', 'usedAt'])
+            && incoming().used == true
+            && incoming().usedByUid == request.auth.uid
+            && incoming().usedAt == request.time
+            && existsAfter(/databases/$(database)/documents/vipMembers/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data.status == 'APPROVED'
+            && getAfter(/databases/$(database)/documents/vipMembers/$(request.auth.uid)).data.inviteCodeId == codeId
+          )
+        );
+      allow delete: if isAdmin() && isValidId(codeId);
+    }
+
+    // 9. Private Owner Drafts (Completely Hidden From Regular Users)
+    match /ownerDrafts/{draftId} {
+      allow get: if isAdmin() && isValidId(draftId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create: if isAdmin()
+        && isValidId(draftId)
+        && isValidOwnerDraft(incoming(), draftId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(draftId)
+        && isValidOwnerDraft(incoming(), draftId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(draftId);
+    }
+
+    // 10. Official Market Outlook Posts (Owner-Only Create/Edit/Delete; Public Read)
+    match /deskPosts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(postId)
+        && isValidDeskPost(incoming(), postId)
+        && incoming().authorId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidDeskPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['channelPlatform', 'symbol', 'timeframe', 'headline', 'body', 'bias', 'imageUrl', 'scheduledPublishAt', 'isScheduled', 'notifyTelegram', 'telegramTarget', 'updatedAt'])
+          )
+          ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && (
+              (
+                incoming().likesCount == existing().likesCount + 1
+                && existsAfter(/databases/$(database)/documents/deskPosts/$(postId)/likes/$(request.auth.uid))
+              )
+              ||
+              (
+                incoming().likesCount == existing().likesCount - 1
+                && !existsAfter(/databases/$(database)/documents/deskPosts/$(postId)/likes/$(request.auth.uid))
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(postId);
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(userId);
+        allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(postId)
+          && isValidId(userId)
+          && exists(/databases/$(database)/documents/deskPosts/$(postId))
+          && isValidTradeLike(incoming(), userId)
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/deskPosts/$(postId)).data.likesCount
+             == get(/databases/$(database)/documents/deskPosts/$(postId)).data.likesCount + 1;
+        allow delete: if isOwner(userId)
+          && isValidId(postId)
+          && isValidId(userId)
+          && exists(/databases/$(database)/documents/deskPosts/$(postId))
+          && getAfter(/databases/$(database)/documents/deskPosts/$(postId)).data.likesCount
+             == get(/databases/$(database)/documents/deskPosts/$(postId)).data.likesCount - 1;
+        allow update: if false;
+      }
+    }
+
+    // 11. High-Impact Economic Calendar Events (Public Read; Owner-Only Write)
+    match /economicEvents/{eventId} {
+      allow get: if isValidId(eventId);
+      allow list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(eventId)
+        && isValidEconomicEvent(incoming(), eventId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // 12. Official Social Channels (Owner-Only Create/Update/Delete)
+    match /socialChannels/{channelId} {
+      allow get: if isValidId(channelId);
+      allow list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(channelId)
+        && isValidSocialChannel(incoming(), channelId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(channelId);
+    }
+
+    // 13. Visitor Alert Subscribers (Public Create, Strictly Owner-Only Read/List/Delete)
+    match /alertSubscribers/{subId} {
+      allow get: if isAdmin() && isValidId(subId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create: if isValidId(subId)
+        && isValidSubscriber(incoming(), subId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(subId);
+    }
+
+    // 14. Owner Alert Dispatch Audit Log
+    match /alertDispatches/{dispatchId} {
+      allow get: if isAdmin() && isValidId(dispatchId);
+      allow list: if isBootstrappedAdminEmail();
+      allow create: if isAdmin()
+        && isValidId(dispatchId)
+        && isValidAlertDispatch(incoming(), dispatchId)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 15. Timed Live Q&A Chat Groups & Messages
+    match /liveChatSessions/{sessionId} {
+      allow get: if isValidId(sessionId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(sessionId)
+        && isValidLiveChatSession(incoming(), sessionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'LIVE'
+        && incoming().extensionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(sessionId)
+        && isValidLiveChatSession(incoming(), sessionId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'topic', 'durationMinutes', 'expiresAtMs', 'extensionCount', 'status', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(sessionId);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(sessionId) && isValidId(messageId);
+        allow list: if true;
+
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(messageId)
+          && isValidLiveChatMessage(incoming(), sessionId, messageId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/liveChatSessions/$(sessionId))
+          && (
+            isAdmin()
+            || (
+              incoming().senderRole == 'TRADER'
+              && incoming().kind == 'MESSAGE'
+              && getAfter(/databases/$(database)/documents/liveChatSessions/$(sessionId)).data.status == 'LIVE'
+              && request.time.toMillis() < getAfter(/databases/$(database)/documents/liveChatSessions/$(sessionId)).data.expiresAtMs
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    // 16. Owner-Only Scheduled Broadcast Campaigns & Rotating Messages
+    match /scheduledCampaigns/{campaignId} {
+      allow get: if isAdmin() && isValidId(campaignId);
+      allow list: if isBootstrappedAdminEmail();
+
+      allow create: if isAdmin()
+        && isValidId(campaignId)
+        && isValidScheduledCampaign(incoming(), campaignId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(campaignId)
+        && isValidScheduledCampaign(incoming(), campaignId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'enabled', 'executionMode', 'frequency', 'intervalDays',
+          'dayOfWeek', 'timeOfDay', 'timezone', 'nextIndex', 'nextRunAtMs',
+          'lastSentAtMs', 'lastSentTitle', 'totalSentCount', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(campaignId);
+
+      match /messages/{messageId} {
+        allow get: if isAdmin() && isValidId(campaignId) && isValidId(messageId);
+        allow list: if isBootstrappedAdminEmail();
+
+        allow create: if isAdmin()
+          && isValidId(campaignId)
+          && isValidId(messageId)
+          && isValidScheduledCampaignMessage(incoming(), campaignId, messageId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/scheduledCampaigns/$(campaignId));
+
+        allow update: if isAdmin()
+          && isValidId(campaignId)
+          && isValidId(messageId)
+          && isValidScheduledCampaignMessage(incoming(), campaignId, messageId)
+          && incoming().id == existing().id
+          && incoming().campaignId == existing().campaignId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'body', 'ctaLabel', 'ctaUrl', 'imageUrl', 'sortOrder', 'active', 'updatedAt'
+          ]);
+
+        allow delete: if isAdmin() && isValidId(campaignId) && isValidId(messageId);
+      }
+    }
+  }
+}
