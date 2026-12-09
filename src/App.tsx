@@ -40,16 +40,8 @@ import {
 import { AlertTriangle, Radio } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { HeroSection } from './components/HeroSection';
-import { BrokerRecommendationBanner } from './components/BrokerRecommendationBanner';
-import { SessionNewsStrip } from './components/SessionNewsStrip';
-import { SharedTradesView, TradeFilterTab } from './components/SharedTradesView';
-import {
-  formatRemainingCountdown,
-  LiveChatView,
-} from './components/LiveChatView';
-import { StrategySection } from './components/StrategySection';
-import { PerformanceView } from './components/PerformanceView';
-import { SocialsView } from './components/SocialsView';
+import type { TradeFilterTab } from './components/SharedTradesView';
+import { formatRemainingCountdown } from './utils/time';
 import { Footer } from './components/Footer';
 import { AuthModal } from './components/AuthModal';
 import { AlertPreferencesModal } from './components/AlertPreferencesModal';
@@ -137,6 +129,43 @@ import {
   parseAlertPreferences,
   shouldDeliverDeskAlert,
 } from './utils/alertPreferences';
+import { disableBrowserPush, enableBrowserPush } from './utils/browserPush';
+
+const LiveChatView = lazy(() =>
+  import('./components/LiveChatView').then((module) => ({
+    default: module.LiveChatView,
+  }))
+);
+const SharedTradesView = lazy(() =>
+  import('./components/SharedTradesView').then((module) => ({
+    default: module.SharedTradesView,
+  }))
+);
+const BrokerRecommendationBanner = lazy(() =>
+  import('./components/BrokerRecommendationBanner').then((module) => ({
+    default: module.BrokerRecommendationBanner,
+  }))
+);
+const SessionNewsStrip = lazy(() =>
+  import('./components/SessionNewsStrip').then((module) => ({
+    default: module.SessionNewsStrip,
+  }))
+);
+const StrategySection = lazy(() =>
+  import('./components/StrategySection').then((module) => ({
+    default: module.StrategySection,
+  }))
+);
+const SocialsView = lazy(() =>
+  import('./components/SocialsView').then((module) => ({
+    default: module.SocialsView,
+  }))
+);
+const PerformanceView = lazy(() =>
+  import('./components/PerformanceView').then((module) => ({
+    default: module.PerformanceView,
+  }))
+);
 
 const ADMIN_EMAIL = 'ma12mobright@gmail.com';
 
@@ -380,6 +409,11 @@ export default function App() {
   const [alertPreferencesLoadError, setAlertPreferencesLoadError] = useState<
     string | null
   >(null);
+  const [webPushConfigured, setWebPushConfigured] = useState(false);
+  const [webPushSupported, setWebPushSupported] = useState(false);
+  const [webPushSubscribed, setWebPushSubscribed] = useState(false);
+  const [webPushBusy, setWebPushBusy] = useState(false);
+  const [webPushError, setWebPushError] = useState<string | null>(null);
   const firedEconomicAlertIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string | null>(null);
@@ -538,6 +572,78 @@ export default function App() {
     },
     [firebaseUser, showToast]
   );
+
+  const handleEnableWebPush = useCallback(async () => {
+    if (!firebaseUser) throw new Error('Sign in before enabling background alerts.');
+    setWebPushBusy(true);
+    setWebPushError(null);
+    try {
+      await enableBrowserPush(firebaseUser);
+      setWebPushSubscribed(true);
+      showToast('Background alerts are enabled on this device.');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unable to enable background alerts.';
+      setWebPushError(message);
+      throw error;
+    } finally {
+      setWebPushBusy(false);
+    }
+  }, [firebaseUser, showToast]);
+
+  const handleDisableWebPush = useCallback(async () => {
+    if (!firebaseUser) throw new Error('Sign in before disabling background alerts.');
+    setWebPushBusy(true);
+    setWebPushError(null);
+    try {
+      await disableBrowserPush(firebaseUser);
+      setWebPushSubscribed(false);
+      showToast('Background alerts are disabled on this device.');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unable to disable background alerts.';
+      setWebPushError(message);
+      throw error;
+    } finally {
+      setWebPushBusy(false);
+    }
+  }, [firebaseUser, showToast]);
+
+  useEffect(() => {
+    setWebPushSupported(
+      window.isSecureContext &&
+        'Notification' in window &&
+        'PushManager' in window &&
+        'serviceWorker' in navigator
+    );
+    let active = true;
+    fetch('/api/web-push')
+      .then(async (response) => {
+        const config = (await response.json()) as { configured?: boolean };
+        if (active) setWebPushConfigured(response.ok && config.configured === true);
+      })
+      .catch(() => {
+        if (active) setWebPushConfigured(false);
+      });
+
+    if (!firebaseUser || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setWebPushSubscribed(false);
+      return () => {
+        active = false;
+      };
+    }
+    navigator.serviceWorker.ready
+      .then((registration) => registration.pushManager.getSubscription())
+      .then((subscription) => {
+        if (active) setWebPushSubscribed(Boolean(subscription));
+      })
+      .catch(() => {
+        if (active) setWebPushSubscribed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1608,6 +1714,10 @@ export default function App() {
             status: data.status as VipStatus,
             requestNote:
               typeof data.requestNote === 'string' ? data.requestNote : undefined,
+            renewalRequestedAt:
+              data.renewalRequestedAt !== undefined
+                ? toMillis(data.renewalRequestedAt)
+                : undefined,
             expiresAtMs:
               typeof data.expiresAtMs === 'number' ? data.expiresAtMs : undefined,
             inviteCodeId:
@@ -2627,19 +2737,33 @@ export default function App() {
       showToast('A verified email account is required to request VIP access.');
       return;
     }
-    if (vipStatus !== null) {
+    const isRenewalRequest =
+      vipStatus === 'REVOKED' ||
+      vipStatus === 'EXPIRED' ||
+      (vipStatus === 'APPROVED' &&
+        Boolean(vipExpiresAtMs && vipExpiresAtMs > 0 && nowMs >= vipExpiresAtMs));
+    if (vipStatus !== null && !isRenewalRequest) {
       showToast(
         vipStatus === 'PENDING'
           ? 'Your VIP request is already awaiting owner review.'
           : isEffectiveVip
           ? 'Your VIP membership is already active.'
-          : 'Redeem a VIP invite code or contact the owner to renew VIP access.'
+          : 'Your VIP renewal request cannot be submitted yet.'
       );
       return;
     }
 
     const path = `vipMembers/${firebaseUser.uid}`;
     try {
+      if (isRenewalRequest) {
+        await updateDoc(doc(db, 'vipMembers', firebaseUser.uid), {
+          renewalRequestedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        showToast('VIP renewal request sent to the owner for approval.');
+        return;
+      }
+
       await setDoc(doc(db, 'vipMembers', firebaseUser.uid), {
         uid: firebaseUser.uid,
         email: firebaseUser.email.slice(0, 160),
@@ -2828,6 +2952,9 @@ export default function App() {
           telegramRevocationResultSaved?: boolean;
           telegramRevocationResultError?: string;
           telegramNotificationError?: string;
+          webPushStatus?: 'sent' | 'partial' | 'not_configured' | 'failed' | 'skipped';
+          webPushSentCount?: number;
+          webPushFailedCount?: number;
           error?: string;
         } = {};
         if (rawText.trim()) {
@@ -2951,6 +3078,12 @@ export default function App() {
               'Add TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in AI Studio Secrets for auto-alerts.'
             );
           }
+        }
+
+        if (data.webPushStatus === 'failed' || data.webPushStatus === 'partial') {
+          showToast(
+            `Telegram dispatch completed, but background alerts were ${data.webPushStatus}. Check integration health and retry if needed.`
+          );
         }
 
         return {
@@ -6827,6 +6960,11 @@ export default function App() {
               isSignedIn={Boolean(firebaseUser)}
               preferences={alertPreferences}
               loadError={alertPreferencesLoadError}
+              pushConfigured={webPushConfigured}
+              pushSupported={webPushSupported}
+              pushSubscribed={webPushSubscribed}
+              pushBusy={webPushBusy}
+              pushError={webPushError}
               symbols={Array.from(
                 new Set(displayedTrades.map((trade) => trade.symbol))
               )
@@ -6835,76 +6973,110 @@ export default function App() {
               onClose={() => setAlertPreferencesOpen(false)}
               onOpenAuth={() => handleOpenAuth('signup')}
               onSave={handleSaveAlertPreferences}
+              onEnablePush={handleEnableWebPush}
+              onDisablePush={handleDisableWebPush}
             />
 
-            <SharedTradesView
-              trades={displayedTrades}
-              isAdmin={isAdmin}
-              isSignedIn={Boolean(firebaseUser)}
-              vipStatus={vipStatus}
-              vipExpiresAtMs={vipExpiresAtMs}
-              vipInviteLink={vipInviteLink}
-              vipTelegramUsername={vipTelegramUsername}
-              vipWelcomeSentAt={vipWelcomeSentAt}
-              telegramBotUsername={telegramBotUsername}
-              currentUserUid={firebaseUser?.uid ?? null}
-              nowMs={nowMs}
-              externalFilterTab={externalTradeFilter}
-              journalEntries={journalEntries}
-              liveQuotes={liveQuotes}
-              tradeTimelines={tradeTimelines}
-              onSubscribeTimeline={subscribePublicTradeTimeline}
-              onRequestVipAccess={handleRequestVipAccess}
-              onRedeemVipCode={handleRedeemVipCode}
-              onToggleSaveTrade={handleToggleSaveTrade}
-              onSaveJournalEntry={handleSaveJournalEntry}
-              onDeleteJournalEntry={handleDeleteJournalEntry}
-              onOpenAuth={handleOpenAuth}
-              onOpenOwnerStudio={openOwnerStudio}
-              onCopyTradeSetup={handleCopyTradeSetup}
-              onToggleLikeTrade={handleToggleLikeTrade}
-            />
+            <Suspense
+              fallback={
+                <div role="status" className="max-w-[1200px] mx-auto min-h-[420px] p-6 text-xs text-[#8B97A8]">
+                  Loading trade desk…
+                </div>
+              }
+            >
+              <SharedTradesView
+                trades={displayedTrades}
+                isAdmin={isAdmin}
+                isSignedIn={Boolean(firebaseUser)}
+                vipStatus={vipStatus}
+                vipExpiresAtMs={vipExpiresAtMs}
+                vipInviteLink={vipInviteLink}
+                vipTelegramUsername={vipTelegramUsername}
+                vipWelcomeSentAt={vipWelcomeSentAt}
+                telegramBotUsername={telegramBotUsername}
+                currentUserUid={firebaseUser?.uid ?? null}
+                nowMs={nowMs}
+                externalFilterTab={externalTradeFilter}
+                journalEntries={journalEntries}
+                liveQuotes={liveQuotes}
+                tradeTimelines={tradeTimelines}
+                onSubscribeTimeline={subscribePublicTradeTimeline}
+                onRequestVipAccess={handleRequestVipAccess}
+                onRedeemVipCode={handleRedeemVipCode}
+                onToggleSaveTrade={handleToggleSaveTrade}
+                onSaveJournalEntry={handleSaveJournalEntry}
+                onDeleteJournalEntry={handleDeleteJournalEntry}
+                onOpenAuth={handleOpenAuth}
+                onOpenOwnerStudio={openOwnerStudio}
+                onCopyTradeSetup={handleCopyTradeSetup}
+                onToggleLikeTrade={handleToggleLikeTrade}
+              />
+            </Suspense>
 
-            <BrokerRecommendationBanner />
+            <Suspense fallback={null}>
+              <BrokerRecommendationBanner />
+            </Suspense>
 
-            <SessionNewsStrip
-              events={displayedEvents}
-              syncMeta={calendarSyncMeta}
-              onRefreshCalendar={() => void refreshEconomicCalendar(true)}
-            />
+            <Suspense fallback={null}>
+              <SessionNewsStrip
+                events={displayedEvents}
+                syncMeta={calendarSyncMeta}
+                onRefreshCalendar={() => void refreshEconomicCalendar(true)}
+              />
+            </Suspense>
 
-            <LiveChatView
-              sessions={liveChatSessions}
-              selectedSessionId={selectedChatSessionId}
-              messages={liveChatMessages}
-              nowMs={nowMs}
-              isSignedIn={Boolean(firebaseUser)}
-              isAdmin={isAdmin}
-              cloudinaryConfigured={cloudinaryConfigured}
-              currentUserHandle={profile?.traderHandle ?? null}
-              soundEnabled={soundAlertsEnabled}
-              onToggleSound={handleToggleSoundAlerts}
-              onSelectSession={setSelectedChatSessionId}
-              onUploadImage={handleUploadChatImage}
-              onSendMessage={handleSendChatMessage}
-              onDeleteMessage={handleDeleteChatMessage}
-              onOpenAuth={handleOpenAuth}
-              onOpenOwnerChatTab={openOwnerChatTab}
-            />
+            <Suspense
+              fallback={
+                <div role="status" className="max-w-[1200px] mx-auto p-6 text-xs text-[#8B97A8]">
+                  Loading Live Q&amp;A…
+                </div>
+              }
+            >
+              <LiveChatView
+                sessions={liveChatSessions}
+                selectedSessionId={selectedChatSessionId}
+                messages={liveChatMessages}
+                nowMs={nowMs}
+                isSignedIn={Boolean(firebaseUser)}
+                isAdmin={isAdmin}
+                cloudinaryConfigured={cloudinaryConfigured}
+                currentUserHandle={profile?.traderHandle ?? null}
+                soundEnabled={soundAlertsEnabled}
+                onToggleSound={handleToggleSoundAlerts}
+                onSelectSession={setSelectedChatSessionId}
+                onUploadImage={handleUploadChatImage}
+                onSendMessage={handleSendChatMessage}
+                onDeleteMessage={handleDeleteChatMessage}
+                onOpenAuth={handleOpenAuth}
+                onOpenOwnerChatTab={openOwnerChatTab}
+              />
+            </Suspense>
 
-            <StrategySection />
+            <Suspense fallback={null}>
+              <StrategySection />
+            </Suspense>
 
-            <PerformanceView trades={displayedTrades} />
+            <Suspense
+              fallback={
+                <div role="status" className="max-w-[1200px] mx-auto p-6 text-xs text-[#8B97A8]">
+                  Loading performance analytics…
+                </div>
+              }
+            >
+              <PerformanceView trades={displayedTrades} />
+            </Suspense>
 
-            <SocialsView
-              channels={displayedChannels}
-              posts={displayedPosts}
-              liveTelegramSubscribers={liveTelegramStats?.freeMemberCount ?? null}
-              liveTelegramTitle={liveTelegramStats?.freeTitle ?? null}
-              nowMs={nowMs}
-              onToggleFollow={handleToggleFollow}
-              onToggleLikePost={handleToggleLikePost}
-            />
+            <Suspense fallback={null}>
+              <SocialsView
+                channels={displayedChannels}
+                posts={displayedPosts}
+                liveTelegramSubscribers={liveTelegramStats?.freeMemberCount ?? null}
+                liveTelegramTitle={liveTelegramStats?.freeTitle ?? null}
+                nowMs={nowMs}
+                onToggleFollow={handleToggleFollow}
+                onToggleLikePost={handleToggleLikePost}
+              />
+            </Suspense>
           </main>
 
           <Footer />

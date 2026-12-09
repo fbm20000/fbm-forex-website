@@ -24,6 +24,7 @@ test('re-approving a revoked member clears revocation state and requests a fresh
     telegramJoinRequestCleared: true,
     telegramNotificationSent: true,
     telegramRemovalUpdatedAt: nowMs - 1000,
+    renewalRequestedAt: nowMs - 500,
   };
   const update = buildVipApprovalDocumentUpdate(
     {
@@ -49,6 +50,7 @@ test('re-approving a revoked member clears revocation state and requests a fresh
     'telegramJoinRequestCleared',
     'telegramNotificationSent',
     'telegramRemovalUpdatedAt',
+    'renewalRequestedAt',
   ]) {
     assert.equal(field in approvedMember, false);
   }

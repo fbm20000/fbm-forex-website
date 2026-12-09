@@ -8,6 +8,8 @@ import {
   getOwnerAlertConfigStatus,
   setupTelegramWebhook,
 } from '../server/shared/telegram.js';
+import { getFirebaseAdminFirestore } from '../server/shared/firebaseAdmin.js';
+import { getWebPushPublicConfig } from '../server/shared/webPush.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {
@@ -46,8 +48,25 @@ export default {
 
     const forceRefresh = url.searchParams.get('refresh') === '1';
     const payload = await getOwnerAlertConfigStatus(forceRefresh);
+    let firestoreAdminConnected = false;
+    try {
+      await getFirebaseAdminFirestore()
+        .collection('liveChatSessions')
+        .limit(1)
+        .get();
+      firestoreAdminConnected = true;
+    } catch {
+      firestoreAdminConnected = false;
+    }
 
-    return jsonResponse(200, payload);
+    return jsonResponse(200, {
+      ...payload,
+      firestoreAdminConnected,
+      firestoreAdminError: firestoreAdminConnected
+        ? null
+        : 'Firebase Admin Firestore health check failed.',
+      webPushConfigured: getWebPushPublicConfig().configured,
+    });
   },
 };
 

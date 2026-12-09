@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "fbm forex",
+  "short_name": "fbm forex",
+  "description": "Curated forex trade setups and social desk.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090C11",
+  "theme_color": "#090C11",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

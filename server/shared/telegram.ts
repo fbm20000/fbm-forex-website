@@ -38,6 +38,10 @@ import {
 } from './cards.js';
 import { getCloudinaryCredentials } from './cloudinary.js';
 import {
+  buildPublicWebPushEvent,
+  sendPublicWebPush,
+} from './webPush.js';
+import {
   cleanStr,
   escapeHtml,
   isValidPublicHttpsUrl,
@@ -3763,6 +3767,10 @@ export async function dispatchOwnerAlerts(options: {
     }
   }
 
+  const webPushResult = await sendPublicWebPush(
+    buildPublicWebPushEvent(body, baseSiteUrl)
+  );
+
   return {
     ok: true,
     status: 200,
@@ -3779,6 +3787,9 @@ export async function dispatchOwnerAlerts(options: {
       telegramError,
       vipTelegramError,
       emailError,
+      webPushStatus: webPushResult.status,
+      webPushSentCount: webPushResult.sentCount,
+      webPushFailedCount: webPushResult.failedCount,
       recipientCount: emailTargetCount,
       telegramEdited,
       telegramMessageRefs: Array.from(messageRefsSet),

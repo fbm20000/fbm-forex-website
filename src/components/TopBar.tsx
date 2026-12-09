@@ -11,6 +11,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { PwaInstallButton } from './PwaInstallButton';
 import { UserProfile } from '../types/trading';
 
 interface TopBarProps {
@@ -115,6 +116,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Zone 3: Theme toggle + account control + mobile nav toggle */}
         <div className="flex items-center gap-2 shrink-0" ref={menuRef}>
+          <PwaInstallButton />
           <button
             type="button"
             onClick={onToggleTheme}

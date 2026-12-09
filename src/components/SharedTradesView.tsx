@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   Heart,
   History,
   Image as ImageIcon,
@@ -41,8 +42,14 @@ import {
   isSafeTradeImageUrl,
 } from '../utils/forexMath';
 import { BeforeAfterChartSlider } from './BeforeAfterChartSlider';
-import { ShareCardModal } from './ShareCardModal';
 import { TradeTimelineList } from './TradeTimelineList';
+import { buildTraderJournalCsv } from '../utils/traderJournalExport';
+
+const ShareCardModal = lazy(() =>
+  import('./ShareCardModal').then((module) => ({
+    default: module.ShareCardModal,
+  }))
+);
 
 export type TradeFilterTab = 'ALL' | 'ACTIVE' | 'CLOSED' | 'VIP' | 'SAVED';
 
@@ -234,6 +241,25 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
       (e) => e.outcome === 'WIN' || e.outcome === 'LOSS'
     );
     const wins = closedTaken.filter((e) => e.outcome === 'WIN').length;
+    const closedWithPips = closedTaken.filter(
+      (entry) =>
+        typeof entry.personalPips === 'number' &&
+        Number.isFinite(entry.personalPips)
+    );
+    const winningPips = closedWithPips
+      .filter((entry) => entry.outcome === 'WIN')
+      .map((entry) => entry.personalPips ?? 0);
+    const losingPips = closedWithPips
+      .filter((entry) => entry.outcome === 'LOSS')
+      .map((entry) => entry.personalPips ?? 0);
+    const grossProfit = winningPips.reduce(
+      (sum, pips) => sum + Math.max(0, pips),
+      0
+    );
+    const grossLoss = losingPips.reduce(
+      (sum, pips) => sum + Math.abs(pips),
+      0
+    );
     const netPips = takenEntries.reduce(
       (sum, e) => sum + (typeof e.personalPips === 'number' ? e.personalPips : 0),
       0
@@ -243,8 +269,47 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
       takenCount: takenEntries.length,
       winRate: closedTaken.length > 0 ? (wins / closedTaken.length) * 100 : null,
       netPips,
+      averageWinPips:
+        winningPips.length > 0
+          ? winningPips.reduce((sum, pips) => sum + pips, 0) /
+            winningPips.length
+          : null,
+      averageLossPips:
+        losingPips.length > 0
+          ? Math.abs(
+              losingPips.reduce((sum, pips) => sum + pips, 0) /
+                losingPips.length
+            )
+          : null,
+      expectancyPips:
+        closedWithPips.length > 0
+          ? closedWithPips.reduce(
+              (sum, entry) => sum + (entry.personalPips ?? 0),
+              0
+            ) / closedWithPips.length
+          : null,
+      profitFactor:
+        grossLoss > 0
+          ? grossProfit / grossLoss
+          : grossProfit > 0
+            ? Number.POSITIVE_INFINITY
+            : null,
     };
   }, [journalEntries]);
+
+  const handleExportJournal = () => {
+    const entries = Object.values(journalEntries ?? {});
+    if (!entries.some((entry) => entry.taken || entry.bookmarked)) return;
+    const blob = new Blob([buildTraderJournalCsv(entries)], {
+      type: 'text/csv;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `fbm-forex-journal-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const filteredTrades = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -613,40 +678,101 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
 
         {/* Personal Journal Summary Banner on Saved Tab */}
         {filter === 'SAVED' && isSignedIn && journalSummary.savedCount > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#1E2532]">
-            <div className="p-4">
-              <div className="text-[11px] text-[#8B97A8]">Saved / Logged</div>
-              <div className="mt-1 text-lg font-mono font-bold tabular-nums text-white">
-                {journalSummary.savedCount}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-[#1E2532] bg-[#0D1118] rounded-lg px-4 py-3">
+              <div>
+                <h3 className="text-xs font-semibold text-white">
+                  Personal journal analytics
+                </h3>
+                <p className="mt-1 text-[11px] text-[#8B97A8]">
+                  Based on the outcomes and pips you recorded.
+                </p>
               </div>
-            </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#8B97A8]">Trades Taken</div>
-              <div className="mt-1 text-lg font-mono font-bold tabular-nums text-white">
-                {journalSummary.takenCount}
-              </div>
-            </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#8B97A8]">Personal Win Rate</div>
-              <div className="mt-1 text-lg font-mono font-bold tabular-nums text-[#10B981]">
-                {journalSummary.winRate !== null
-                  ? `${journalSummary.winRate.toFixed(0)}%`
-                  : '—'}
-              </div>
-            </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#8B97A8]">Personal Net Pips</div>
-              <div
-                className={`mt-1 text-lg font-mono font-bold tabular-nums ${
-                  journalSummary.netPips >= 0
-                    ? 'text-[#10B981]'
-                    : 'text-[#EF4444]'
-                }`}
+              <button
+                type="button"
+                onClick={handleExportJournal}
+                aria-label="Export personal trading journal as CSV"
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold border border-[#243044] hover:border-[#3B82F6] text-[#C5D0DF] hover:text-white rounded-md"
               >
-                {journalSummary.netPips > 0 ? '+' : ''}
-                {journalSummary.netPips.toFixed(1)}
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Export CSV
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#1E2532]">
+              <div className="p-4">
+                <div className="text-[11px] text-[#8B97A8]">Saved / Logged</div>
+                <div className="mt-1 text-lg font-mono font-bold tabular-nums text-white">
+                  {journalSummary.savedCount}
+                </div>
+              </div>
+              <div className="p-4">
+                <div className="text-[11px] text-[#8B97A8]">Trades Taken</div>
+                <div className="mt-1 text-lg font-mono font-bold tabular-nums text-white">
+                  {journalSummary.takenCount}
+                </div>
+              </div>
+              <div className="p-4">
+                <div className="text-[11px] text-[#8B97A8]">Personal Win Rate</div>
+                <div className="mt-1 text-lg font-mono font-bold tabular-nums text-[#10B981]">
+                  {journalSummary.winRate !== null
+                    ? `${journalSummary.winRate.toFixed(0)}%`
+                    : '—'}
+                </div>
+              </div>
+              <div className="p-4">
+                <div className="text-[11px] text-[#8B97A8]">Personal Net Pips</div>
+                <div
+                  className={`mt-1 text-lg font-mono font-bold tabular-nums ${
+                    journalSummary.netPips >= 0
+                      ? 'text-[#10B981]'
+                      : 'text-[#EF4444]'
+                  }`}
+                >
+                  {journalSummary.netPips > 0 ? '+' : ''}
+                  {journalSummary.netPips.toFixed(1)}
+                </div>
               </div>
             </div>
+
+            {journalSummary.takenCount > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#1E2532]">
+                <div className="p-3.5">
+                  <div className="text-[11px] text-[#8B97A8]">Avg. win</div>
+                  <div className="mt-1 text-sm font-mono font-semibold text-[#10B981]">
+                    {journalSummary.averageWinPips === null
+                      ? '—'
+                      : `+${journalSummary.averageWinPips.toFixed(1)} pips`}
+                  </div>
+                </div>
+                <div className="p-3.5">
+                  <div className="text-[11px] text-[#8B97A8]">Avg. loss</div>
+                  <div className="mt-1 text-sm font-mono font-semibold text-[#EF4444]">
+                    {journalSummary.averageLossPips === null
+                      ? '—'
+                      : `-${journalSummary.averageLossPips.toFixed(1)} pips`}
+                  </div>
+                </div>
+                <div className="p-3.5">
+                  <div className="text-[11px] text-[#8B97A8]">Expectancy</div>
+                  <div className="mt-1 text-sm font-mono font-semibold text-white">
+                    {journalSummary.expectancyPips === null
+                      ? '—'
+                      : `${journalSummary.expectancyPips > 0 ? '+' : ''}${journalSummary.expectancyPips.toFixed(1)} pips`}
+                  </div>
+                </div>
+                <div className="p-3.5">
+                  <div className="text-[11px] text-[#8B97A8]">Profit factor</div>
+                  <div className="mt-1 text-sm font-mono font-semibold text-white">
+                    {journalSummary.profitFactor === null
+                      ? '—'
+                      : Number.isFinite(journalSummary.profitFactor)
+                        ? journalSummary.profitFactor.toFixed(2)
+                        : '∞'}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1682,14 +1808,14 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                           <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                           {!isSignedIn
                             ? 'Sign In for VIP'
+                            : requestingVip
+                            ? 'Submitting...'
                             : isVipExpired
-                            ? 'VIP Expired · Renew'
+                            ? 'VIP Expired · Request Renewal'
                             : vipStatus === 'PENDING'
                             ? 'VIP Pending'
                             : vipStatus === 'REVOKED'
-                            ? 'VIP Revoked'
-                            : requestingVip
-                            ? 'Submitting...'
+                            ? 'VIP Revoked · Request Renewal'
                             : 'Request VIP'}
                         </button>
                       </div>
@@ -1914,11 +2040,13 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
         </div>
       )}
 
-      <ShareCardModal
-        isOpen={Boolean(shareModalTrade)}
-        onClose={() => setShareModalTrade(null)}
-        trade={shareModalTrade}
-      />
+      <Suspense fallback={null}>
+        <ShareCardModal
+          isOpen={Boolean(shareModalTrade)}
+          onClose={() => setShareModalTrade(null)}
+          trade={shareModalTrade}
+        />
+      </Suspense>
     </section>
   );
 };

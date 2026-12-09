@@ -21,6 +21,7 @@ export function buildVipApprovalDocumentUpdate<TDeleteField>(
     telegramJoinRequestCleared: deleteFieldValue,
     telegramNotificationSent: deleteFieldValue,
     telegramRemovalUpdatedAt: deleteFieldValue,
+    renewalRequestedAt: deleteFieldValue,
   };
 }
 

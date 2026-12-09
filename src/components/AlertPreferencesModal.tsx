@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BellRing, X } from 'lucide-react';
 import type { AlertPreferences } from '../types/trading';
 
@@ -7,10 +7,17 @@ interface AlertPreferencesModalProps {
   isSignedIn: boolean;
   preferences: AlertPreferences;
   loadError: string | null;
+  pushConfigured: boolean;
+  pushSupported: boolean;
+  pushSubscribed: boolean;
+  pushBusy: boolean;
+  pushError: string | null;
   symbols: string[];
   onClose: () => void;
   onOpenAuth: () => void;
   onSave: (preferences: AlertPreferences) => Promise<void>;
+  onEnablePush: () => Promise<void>;
+  onDisablePush: () => Promise<void>;
 }
 
 const ALERT_TYPES: {
@@ -48,14 +55,27 @@ export const AlertPreferencesModal: React.FC<AlertPreferencesModalProps> = ({
   isSignedIn,
   preferences,
   loadError,
+  pushConfigured,
+  pushSupported,
+  pushSubscribed,
+  pushBusy,
+  pushError,
   symbols,
   onClose,
   onOpenAuth,
   onSave,
+  onEnablePush,
+  onDisablePush,
 }) => {
   const [draft, setDraft] = useState(preferences);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (isOpen) {
@@ -63,6 +83,43 @@ export const AlertPreferencesModal: React.FC<AlertPreferencesModalProps> = ({
       setError(null);
     }
   }, [isOpen, preferences]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusableSelector =
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+    const focusableElements = dialog
+      ? Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector))
+      : [];
+    focusableElements[0]?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || focusableElements.length === 0) return;
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      previousFocus?.focus();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -96,6 +153,19 @@ export const AlertPreferencesModal: React.FC<AlertPreferencesModalProps> = ({
     }
   };
 
+  const handlePushAction = async () => {
+    setError(null);
+    try {
+      await (pushSubscribed ? onDisablePush() : onEnablePush());
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update background alert settings.'
+      );
+    }
+  };
+
   return (
     <div
       className="fbm-backdrop fixed inset-0 z-[70] bg-black/70 p-4 flex items-center justify-center"
@@ -104,6 +174,7 @@ export const AlertPreferencesModal: React.FC<AlertPreferencesModalProps> = ({
       }}
     >
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="alert-preferences-title"
@@ -154,6 +225,56 @@ export const AlertPreferencesModal: React.FC<AlertPreferencesModalProps> = ({
             </div>
           ) : (
             <>
+              <section
+                aria-labelledby="background-alerts-title"
+                className="rounded-lg border border-[#243044] bg-[#111824] p-4 space-y-3"
+              >
+                <div>
+                  <h3
+                    id="background-alerts-title"
+                    className="text-xs font-semibold text-white"
+                  >
+                    Background alerts
+                  </h3>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#8B97A8]">
+                    Receive generic public updates when the app is closed. VIP-only
+                    details are never sent through browser notifications.
+                  </p>
+                </div>
+                {!pushSupported ? (
+                  <p role="status" className="text-xs text-[#F59E0B]">
+                    Background notifications are not supported in this browser or
+                    require HTTPS.
+                  </p>
+                ) : !pushConfigured ? (
+                  <p role="status" className="text-xs text-[#F59E0B]">
+                    Background notifications are not configured on the server yet.
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handlePushAction()}
+                    disabled={pushBusy}
+                    className={`px-3.5 py-2 text-xs font-semibold border rounded-md disabled:opacity-50 ${
+                      pushSubscribed
+                        ? 'border-[#243044] text-[#C5D0DF] hover:text-white'
+                        : 'border-[#3B82F6] bg-[#3B82F6] hover:bg-[#2563EB] text-white'
+                    }`}
+                  >
+                    {pushBusy
+                      ? 'Updating…'
+                      : pushSubscribed
+                        ? 'Disable on this device'
+                        : 'Enable on this device'}
+                  </button>
+                )}
+                {pushError && (
+                  <p role="alert" className="text-xs text-[#EF4444]">
+                    {pushError}
+                  </p>
+                )}
+              </section>
+
               <fieldset className="space-y-2">
                 <legend className="mb-2 text-xs font-semibold text-[#C5D0DF]">
                   Alert types

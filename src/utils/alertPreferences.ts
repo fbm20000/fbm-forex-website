@@ -1,4 +1,4 @@
-import type { AlertPreferences, DeskAlertFeedItem } from '../types/trading';
+import type { AlertPreferences, DeskAlertFeedItem } from '../types/trading.js';
 
 export const DEFAULT_ALERT_PREFERENCES: AlertPreferences = {
   tradeAlerts: true,

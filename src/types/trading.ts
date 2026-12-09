@@ -145,6 +145,7 @@ export interface VipMember {
   traderHandle: string;
   status: VipStatus;
   requestNote?: string;
+  renewalRequestedAt?: number;
   expiresAtMs?: number;
   inviteCodeId?: string;
   telegramUsername?: string;
@@ -289,6 +290,9 @@ export interface TelegramAlertConfigStatus {
   vipTelegramConfigured?: boolean;
   emailConfigured: boolean;
   cloudinaryConfigured?: boolean;
+  firestoreAdminConnected?: boolean;
+  firestoreAdminError?: string | null;
+  webPushConfigured?: boolean;
   freeMemberCount?: number | null;
   freeChatTitle?: string | null;
   freeStatsError?: string | null;

@@ -217,7 +217,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'traderHandle', 'status', 'requestNote',
-          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId',
+          'renewalRequestedAt', 'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId',
           'telegramInviteLink', 'telegramInviteLinkMode', 'telegramWelcomeSentAt',
           'telegramRemovalStatus', 'telegramRemovalError', 'telegramInviteRevoked',
           'telegramJoinRequestCleared', 'telegramNotificationSent',
@@ -230,6 +230,7 @@ service cloud.firestore {
         && data.traderHandle is string && data.traderHandle.size() >= 2 && data.traderHandle.size() <= 40
         && data.status in ['PENDING', 'APPROVED', 'REVOKED', 'EXPIRED']
         && (!('requestNote' in data) || (data.requestNote is string && data.requestNote.size() <= 300))
+        && (!('renewalRequestedAt' in data) || data.renewalRequestedAt is timestamp)
         && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0))
         && (!('inviteCodeId' in data) || (data.inviteCodeId is string && data.inviteCodeId.matches('^[A-Z0-9_\\-]{4,32}$')))
         && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 60))
@@ -755,6 +756,7 @@ service cloud.firestore {
         && !('telegramJoinRequestCleared' in incoming())
         && !('telegramNotificationSent' in incoming())
         && !('telegramRemovalUpdatedAt' in incoming())
+        && !('renewalRequestedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -781,6 +783,25 @@ service cloud.firestore {
             && existing().expiresAtMs > 0
             && request.time.toMillis() >= existing().expiresAtMs
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && hasVerifiedTelegramIdentity(incoming(), userId)
+            && incoming().status == existing().status
+            && incoming().status in ['REVOKED', 'EXPIRED', 'APPROVED']
+            && (
+              incoming().status != 'APPROVED'
+              || (
+                'expiresAtMs' in existing()
+                && existing().expiresAtMs > 0
+                && request.time.toMillis() >= existing().expiresAtMs
+              )
+            )
+            && incoming().renewalRequestedAt == request.time
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'renewalRequestedAt', 'updatedAt'
+            ])
           )
         );
       allow delete: if isAdmin() && isValidId(userId);

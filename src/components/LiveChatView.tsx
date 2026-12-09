@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { LiveChatMessage, LiveChatSession } from '../types/trading';
 import { isSafeHttpsImageUrl } from '../utils/forexMath';
+import { formatRemainingCountdown } from '../utils/time';
+import { searchEndedLiveChatSessions } from '../utils/liveChatArchive';
 
 interface LiveChatViewProps {
   sessions: LiveChatSession[];
@@ -39,21 +41,6 @@ interface LiveChatViewProps {
   onDeleteMessage: (sessionId: string, messageId: string) => Promise<void>;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenOwnerChatTab: () => void;
-}
-
-export function formatRemainingCountdown(ms: number): string {
-  if (ms <= 0) return '00:00';
-  const totalSec = Math.ceil(ms / 1000);
-  const hours = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hours > 0) {
-    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(
-      2,
-      '0'
-    )}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export const LiveChatView: React.FC<LiveChatViewProps> = ({
@@ -81,7 +68,13 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [replyTarget, setReplyTarget] = useState<LiveChatMessage | null>(null);
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [archiveLimit, setArchiveLimit] = useState(12);
   const listEndRef = useRef<HTMLDivElement>(null);
+  const archivedSessions = useMemo(
+    () => searchEndedLiveChatSessions(sessions, archiveSearch),
+    [sessions, archiveSearch]
+  );
 
   const activeSession = useMemo(() => {
     if (sessions.length === 0) return null;
@@ -218,6 +211,86 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({
             )}
           </div>
         </div>
+
+        {sessions.some((session) => session.status === 'ENDED') && (
+          <section
+            aria-labelledby="live-chat-archive-title"
+            className="mb-4 border border-[#1E2532] bg-[#0D1118] rounded-lg p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h3
+                  id="live-chat-archive-title"
+                  className="text-sm font-semibold text-white"
+                >
+                  Q&amp;A Archive
+                </h3>
+                <p className="mt-1 text-[11px] text-[#8B97A8]">
+                  Search ended sessions by title or topic to revisit their transcripts.
+                </p>
+              </div>
+              <label className="w-full sm:w-64">
+                <span className="sr-only">Search Q&amp;A archive</span>
+                <input
+                  type="search"
+                  value={archiveSearch}
+                  onChange={(event) => {
+                    setArchiveSearch(event.target.value);
+                    setArchiveLimit(12);
+                  }}
+                  placeholder="Search title or topic"
+                  aria-label="Search Q&A archive by title or topic"
+                  className="w-full bg-[#090C11] border border-[#243044] focus:border-[#3B82F6] rounded-md px-3 py-2 text-xs text-white placeholder-[#6E7B8F] outline-none"
+                />
+              </label>
+            </div>
+            <p role="status" aria-live="polite" className="text-[11px] text-[#8B97A8]">
+              {archivedSessions.length}{' '}
+              {archivedSessions.length === 1 ? 'session' : 'sessions'} found
+            </p>
+            {archivedSessions.length > 0 ? (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {archivedSessions.slice(0, archiveLimit).map((session) => (
+                  <li key={session.id}>
+                    <button
+                      type="button"
+                      aria-pressed={session.id === activeSession?.id}
+                      onClick={() => onSelectSession(session.id)}
+                      className={`w-full h-full rounded-md border p-3 text-left transition-colors ${
+                        session.id === activeSession?.id
+                          ? 'border-[#3B82F6] bg-[#111B2B]'
+                          : 'border-[#1E2532] bg-[#10141C] hover:border-[#3B82F6]/60'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold text-white">
+                        {session.title}
+                      </span>
+                      <span className="block mt-1 text-[11px] text-[#A8B4C4]">
+                        {session.topic}
+                      </span>
+                      <span className="block mt-2 text-[10px] font-mono text-[#6E7B8F]">
+                        {new Date(session.createdAt).toLocaleString()}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-[#8B97A8]">
+                No ended sessions match that search.
+              </p>
+            )}
+            {archivedSessions.length > archiveLimit && (
+              <button
+                type="button"
+                onClick={() => setArchiveLimit((limit) => limit + 12)}
+                className="px-3 py-1.5 text-xs font-medium text-[#C5D0DF] border border-[#243044] hover:border-[#3B82F6] rounded-md"
+              >
+                Show more archived sessions
+              </button>
+            )}
+          </section>
+        )}
 
         {!activeSession ? (
           <div className="border border-[#1E2532] bg-[#0D1118] rounded-lg p-12 text-center space-y-3">
@@ -420,7 +493,11 @@ export const LiveChatView: React.FC<LiveChatViewProps> = ({
               )}
 
               {/* Message Feed */}
-              <div className="h-[380px] overflow-y-auto p-5 space-y-3 bg-[#090C11]">
+              <div
+                role="region"
+                aria-label={`${activeSession.title} Q&A transcript`}
+                className="h-[380px] overflow-y-auto p-5 space-y-3 bg-[#090C11]"
+              >
                 {messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center space-y-2">
                     <p className="text-sm text-[#8B97A8]">

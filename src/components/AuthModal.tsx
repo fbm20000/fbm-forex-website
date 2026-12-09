@@ -395,7 +395,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {!isAdmin && !isVipActive && (
                 <>
-                  {!vipStatus && (
+                  {(!vipStatus ||
+                    vipStatus === 'REVOKED' ||
+                    isVipExpired) &&
+                    vipStatus !== 'PENDING' && (
                     <div className="space-y-2">
                       <button
                         type="button"
@@ -405,7 +408,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       >
                         {requestingVip
                           ? 'Sending VIP Request...'
-                          : 'Request VIP Access Approval'}
+                          : isVipExpired || vipStatus === 'REVOKED'
+                            ? 'Request VIP Renewal'
+                            : 'Request VIP Access Approval'}
                       </button>
                       {!telegramAccount && (
                         <p className="text-[11px] text-[#A8B4C4]">
@@ -424,8 +429,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   {(vipStatus === 'REVOKED' || isVipExpired) && (
                     <p className="text-[11px] leading-relaxed text-[#A8B4C4]">
                       {isVipExpired
-                        ? 'Your VIP subscription expired. Redeem a new invite code below or ask the owner to renew your access.'
-                        : 'Your VIP access was revoked. Redeem a valid invite code below or contact the owner.'}
+                        ? 'Your VIP subscription expired. Request renewal for owner approval or redeem a new invite code.'
+                        : 'Your VIP access was revoked. You may request re-approval or redeem a valid invite code.'}
                     </p>
                   )}
 

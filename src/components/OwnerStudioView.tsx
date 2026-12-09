@@ -86,7 +86,7 @@ import {
   buildFormattedRecapAlert,
   buildFormattedTradeAlert,
 } from '../utils/telegramPreview';
-import { formatRemainingCountdown } from './LiveChatView';
+import { formatRemainingCountdown } from '../utils/time';
 import { ShareCardModal } from './ShareCardModal';
 import { ScheduledCampaignsPanel } from './ScheduledCampaignsPanel';
 import { ShareRecapCardData } from '../utils/shareCardCanvas';
@@ -4275,6 +4275,12 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                   : 'Awaiting approval'}
                                 {m.inviteCodeId ? ` · ${m.inviteCodeId}` : ''}
                               </div>
+                              {m.renewalRequestedAt && (
+                                <div className="mt-1 text-[10px] font-semibold text-[#F59E0B]">
+                                  Renewal requested{' '}
+                                  {new Date(m.renewalRequestedAt).toLocaleString()}
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-4 align-top">
                               <div className="space-y-1.5">
@@ -5511,6 +5517,70 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       <strong className="text-white">Live Q&amp;A &amp; Outcomes:</strong> Every trade status change, limit fill, or timed Live Q&amp;A session dispatches automatically with branded signal &amp; outcome PNG cards.
                     </li>
                   </ul>
+                </div>
+              </div>
+
+              {/* Cloudinary Image Hosting Configuration Card */}
+              <div className="border-t border-[#18202C] pt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-[#3B82F6]" aria-hidden="true" />
+                      Integration Health
+                    </h3>
+                    <p className="text-xs text-[#8B97A8] mt-0.5">
+                      Server-side status only; private credentials are never displayed.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshAlertStatus()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#C5D0DF] border border-[#243044] hover:border-[#3B82F6] rounded-md"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Refresh
+                  </button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                  <div className="rounded-md border border-[#18202C] bg-[#090D14] p-3">
+                    <span className="text-[#8B97A8]">Firebase Admin Firestore: </span>
+                    <strong
+                      className={
+                        alertConfigStatus?.firestoreAdminConnected
+                          ? 'text-[#10B981]'
+                          : 'text-[#F59E0B]'
+                      }
+                    >
+                      {alertConfigStatus?.firestoreAdminConnected
+                        ? 'Connected'
+                        : 'Unavailable'}
+                    </strong>
+                    {alertConfigStatus?.firestoreAdminError && (
+                      <p role="status" className="mt-1 text-[11px] text-[#F59E0B]">
+                        {alertConfigStatus.firestoreAdminError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="rounded-md border border-[#18202C] bg-[#090D14] p-3">
+                    <span className="text-[#8B97A8]">Background push: </span>
+                    <strong
+                      className={
+                        alertConfigStatus?.webPushConfigured
+                          ? 'text-[#10B981]'
+                          : 'text-[#F59E0B]'
+                      }
+                    >
+                      {alertConfigStatus?.webPushConfigured
+                        ? 'Configured'
+                        : 'Missing VAPID configuration'}
+                    </strong>
+                    {!alertConfigStatus?.webPushConfigured && (
+                      <p className="mt-1 text-[11px] text-[#8B97A8]">
+                        Set WEB_PUSH_PUBLIC_KEY, WEB_PUSH_PRIVATE_KEY, and
+                        WEB_PUSH_SUBJECT in Vercel.
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
 

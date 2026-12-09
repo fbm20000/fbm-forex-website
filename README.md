@@ -54,3 +54,31 @@ codes. They connect Telegram before requesting or redeeming VIP access.
 Existing active VIP members should have their Telegram access reissued once
 from Owner Studio. Reissued links use join requests and are approved only for
 the member's verified Telegram account.
+
+## Background Web Push Alerts
+
+Background alerts are opt-in per browser/device and require HTTPS, a registered
+service worker, and browser notification permission. They contain only generic
+public updates; VIP-only signal details are excluded. They respect each member's
+alert categories, symbol filters, quiet hours, and device timezone.
+
+To enable delivery, configure these server-side environment variables in Vercel:
+
+- `WEB_PUSH_PUBLIC_KEY`: public VAPID key (safe to serve to browsers).
+- `WEB_PUSH_PRIVATE_KEY`: private VAPID key (keep secret; never use a `VITE_` prefix).
+- `WEB_PUSH_SUBJECT`: contact URI for the VAPID application, such as a `mailto:` address.
+
+Generate a VAPID key pair with `npx web-push generate-vapid-keys` in a trusted
+local terminal and copy the values directly into Vercel; do not commit them.
+Without all three variables, the app reports push as unconfigured and users
+cannot subscribe. Firebase Admin Firestore must also be initialized with write
+access to `webPushSubscriptions` and read access to user alert preferences.
+
+## VIP Renewal Requests
+
+Members whose VIP status is expired or revoked can submit a renewal request from
+the member panel. This records a request for owner review only; it does not
+restore access or process payments. The owner must explicitly approve it in
+Owner Studio. The renewal marker is cleared as part of that approval. Firestore
+rules changes are separate from Vercel deployment and must be published through
+Firebase Console.

@@ -1,8 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { Download, Image as ImageIcon, Printer } from 'lucide-react';
 import { SharedTrade } from '../types/trading';
-import { ShareCardModal } from './ShareCardModal';
 import { ShareRecapCardData } from '../utils/shareCardCanvas';
+
+const ShareCardModal = lazy(() =>
+  import('./ShareCardModal').then((module) => ({
+    default: module.ShareCardModal,
+  }))
+);
 
 interface PerformanceViewProps {
   trades: SharedTrade[];
@@ -670,11 +675,13 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
         )}
       </div>
 
-      <ShareCardModal
-        isOpen={shareCardOpen}
-        onClose={() => setShareCardOpen(false)}
-        recapData={recapCardData}
-      />
+      <Suspense fallback={null}>
+        <ShareCardModal
+          isOpen={shareCardOpen}
+          onClose={() => setShareCardOpen(false)}
+          recapData={recapCardData}
+        />
+      </Suspense>
     </section>
   );
 };
