@@ -1,8 +1,8 @@
 import type { User } from 'firebase/auth';
 
 interface PublicPushConfig {
-  configured: boolean;
-  publicKey?: string;
+  webPushConfigured?: boolean;
+  webPushPublicKey?: string;
 }
 
 function decodeVapidKey(value: string): ArrayBuffer {
@@ -40,7 +40,7 @@ async function saveSubscription(
   timezone?: string
 ): Promise<void> {
   const token = await user.getIdToken();
-  const response = await fetch('/api/web-push', {
+  const response = await fetch('/api/telegram-reactions?handler=web-push', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -89,9 +89,13 @@ export async function enableBrowserPush(user: User): Promise<void> {
     throw new Error('Notifications are blocked for this site. Allow them in browser settings and try again.');
   }
 
-  const configResponse = await fetch('/api/web-push');
+  const configResponse = await fetch('/api/media-config-status');
   const config = (await configResponse.json()) as PublicPushConfig;
-  if (!configResponse.ok || !config.configured || !config.publicKey) {
+  if (
+    !configResponse.ok ||
+    !config.webPushConfigured ||
+    !config.webPushPublicKey
+  ) {
     throw new Error('Background notifications are not configured on the server yet.');
   }
 
@@ -101,7 +105,7 @@ export async function enableBrowserPush(user: User): Promise<void> {
     existing ??
     (await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: decodeVapidKey(config.publicKey),
+      applicationServerKey: decodeVapidKey(config.webPushPublicKey),
     }));
 
   try {

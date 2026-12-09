@@ -617,15 +617,6 @@ export default function App() {
         'serviceWorker' in navigator
     );
     let active = true;
-    fetch('/api/web-push')
-      .then(async (response) => {
-        const config = (await response.json()) as { configured?: boolean };
-        if (active) setWebPushConfigured(response.ok && config.configured === true);
-      })
-      .catch(() => {
-        if (active) setWebPushConfigured(false);
-      });
-
     if (!firebaseUser || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       setWebPushSubscribed(false);
       return () => {
@@ -673,11 +664,19 @@ export default function App() {
     let cancelled = false;
     fetch('/api/media-config-status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((json: { cloudinaryConfigured?: boolean } | null) => {
-        if (!cancelled && json && typeof json.cloudinaryConfigured === 'boolean') {
-          setCloudinaryConfigured(json.cloudinaryConfigured);
+      .then(
+        (json: {
+          cloudinaryConfigured?: boolean;
+          webPushConfigured?: boolean;
+        } | null) => {
+          if (!cancelled && json && typeof json.cloudinaryConfigured === 'boolean') {
+            setCloudinaryConfigured(json.cloudinaryConfigured);
+          }
+          if (!cancelled && typeof json?.webPushConfigured === 'boolean') {
+            setWebPushConfigured(json.webPushConfigured);
+          }
         }
-      })
+      )
       .catch(() => {});
     return () => {
       cancelled = true;

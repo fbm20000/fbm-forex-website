@@ -5,12 +5,16 @@ import {
 } from '../server/shared/http.js';
 import { getTelegramReactionsPayload } from '../server/shared/telegram.js';
 import { handleTelegramAuth } from '../server/shared/telegramAuth.js';
+import { handleWebPushSubscription } from '../server/shared/webPush.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (url.searchParams.get('handler') === 'telegram-auth') {
       return handleTelegramAuth(req);
+    }
+    if (url.searchParams.get('handler') === 'web-push') {
+      return handleWebPushSubscription(req);
     }
     if (req.method !== 'GET') {
       return methodNotAllowedResponse(['GET']);
