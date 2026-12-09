@@ -30,6 +30,7 @@ import {
   type VipRevocationResult,
   type VipRevocationTelegramClient,
 } from './vipRevocation.js';
+import { buildVipJoinRequestInviteParams } from './vipApproval.js';
 import {
   renderOutcomeCardPngBuffer,
   renderSignalCardPngBuffer,
@@ -3257,23 +3258,11 @@ export async function dispatchOwnerAlerts(options: {
           generatedVipInviteLink = existingInviteLink;
         } else if (numericTgUid && verifiedVipMember && verifiedVipIsActive) {
           try {
-            const inviteParams: {
-              chat_id: string;
-              name: string;
-              expire_date?: number;
-              creates_join_request: boolean;
-            } = {
-              chat_id: resolvedVipChatId,
-              name: `VIP · ${memberDisplayName}`.slice(0, 32),
-              creates_join_request: true,
-            };
-            const maxInviteLifetimeMs = 366 * 24 * 60 * 60 * 1000;
-            if (
-              expiresAtMs > Date.now() &&
-              expiresAtMs <= Date.now() + maxInviteLifetimeMs
-            ) {
-              inviteParams.expire_date = Math.floor(expiresAtMs / 1000);
-            }
+            const inviteParams = buildVipJoinRequestInviteParams(
+              resolvedVipChatId,
+              memberDisplayName,
+              expiresAtMs
+            );
             const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

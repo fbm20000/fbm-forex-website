@@ -56,6 +56,10 @@ import { AlertPreferencesModal } from './components/AlertPreferencesModal';
 import type { StudioTab } from './components/OwnerStudioView';
 import { INITIAL_SOCIALS } from './data/marketSeed';
 import type { TelegramLinkedAccount } from './types/trading';
+import {
+  buildVipApprovalDispatchPayload,
+  buildVipApprovalDocumentUpdate,
+} from './utils/vipMembershipApproval';
 
 const ShareTradeModal = lazy(() =>
   import('./components/ShareTradeModal').then((m) => ({
@@ -5207,30 +5211,39 @@ export default function App() {
     }
 
     try {
+      const vipStatusUpdate =
+        status === 'APPROVED'
+          ? buildVipApprovalDocumentUpdate(
+              {
+                expiresAtMs: expiresAtMs ?? 0,
+                telegramUsername: formattedTgUser,
+                telegramUserId: cleanTgId || undefined,
+              },
+              deleteField()
+            )
+          : {
+              status,
+              ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
+              ...(formattedTgUser ? { telegramUsername: formattedTgUser } : {}),
+              ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
+            };
       await updateDoc(doc(db, 'vipMembers', uid), {
-        status,
-        ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
-        ...(formattedTgUser ? { telegramUsername: formattedTgUser } : {}),
-        ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
+        ...vipStatusUpdate,
         updatedAt: serverTimestamp(),
       });
 
       if (status === 'APPROVED') {
         const res = await dispatchTelegramPayload(
-          {
-            alertType: 'VIP_APPROVED',
+          buildVipApprovalDispatchPayload({
             memberUid: uid,
             displayName: memberLabel,
             email: member?.email,
             telegramUsername: formattedTgUser,
             telegramUserId: cleanTgId || undefined,
             telegramInviteLink: member?.telegramInviteLink,
-            reuseInviteLink: false,
-            approveJoinRequest: true,
             durationDays: durationDays ?? 0,
             expiresAtMs: expiresAtMs ?? 0,
-            targetChannel: 'VIP_ONLY',
-          },
+          }),
           {
             symbol: 'VIP',
             fallbackHeadline: `VIP Welcome: ${memberLabel}`,

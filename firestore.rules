@@ -217,7 +217,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'traderHandle', 'status', 'requestNote',
-          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId', 'telegramInviteLink', 'telegramInviteLinkMode', 'telegramWelcomeSentAt', 'createdAt', 'updatedAt'
+          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId',
+          'telegramInviteLink', 'telegramInviteLinkMode', 'telegramWelcomeSentAt',
+          'telegramRemovalStatus', 'telegramRemovalError', 'telegramInviteRevoked',
+          'telegramJoinRequestCleared', 'telegramNotificationSent',
+          'telegramRemovalUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
@@ -233,6 +237,12 @@ service cloud.firestore {
         && (!('telegramInviteLink' in data) || (data.telegramInviteLink is string && data.telegramInviteLink.size() <= 200))
         && (!('telegramInviteLinkMode' in data) || data.telegramInviteLinkMode == 'JOIN_REQUEST')
         && (!('telegramWelcomeSentAt' in data) || (data.telegramWelcomeSentAt is number && data.telegramWelcomeSentAt >= 0))
+        && (!('telegramRemovalStatus' in data) || data.telegramRemovalStatus in ['PENDING', 'REMOVED', 'FAILED'])
+        && (!('telegramRemovalError' in data) || (data.telegramRemovalError is string && data.telegramRemovalError.size() <= 500))
+        && (!('telegramInviteRevoked' in data) || data.telegramInviteRevoked is bool)
+        && (!('telegramJoinRequestCleared' in data) || data.telegramJoinRequestCleared is bool)
+        && (!('telegramNotificationSent' in data) || data.telegramNotificationSent is bool)
+        && (!('telegramRemovalUpdatedAt' in data) || data.telegramRemovalUpdatedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -739,6 +749,12 @@ service cloud.firestore {
         && !('telegramInviteLink' in incoming())
         && !('telegramInviteLinkMode' in incoming())
         && !('telegramWelcomeSentAt' in incoming())
+        && !('telegramRemovalStatus' in incoming())
+        && !('telegramRemovalError' in incoming())
+        && !('telegramInviteRevoked' in incoming())
+        && !('telegramJoinRequestCleared' in incoming())
+        && !('telegramNotificationSent' in incoming())
+        && !('telegramRemovalUpdatedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
