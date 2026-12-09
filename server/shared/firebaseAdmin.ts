@@ -11,6 +11,10 @@ import {
   getTelegramLinkTokenState,
   hashTelegramLinkToken,
 } from './telegramLinkToken.js';
+import type {
+  VipRevocationOutcome,
+  VipRevocationTarget,
+} from './vipRevocation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -420,6 +424,91 @@ export async function getVerifiedVipMember(
         typeof linkedUsername === 'string' ? `@${linkedUsername}` : undefined,
     };
   });
+}
+
+export async function beginVipMembershipRevocation(
+  firebaseUid: string
+): Promise<VipRevocationTarget> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid)) {
+    throw new TelegramAccountLinkError('Invalid website account.', 400);
+  }
+
+  const db = getFirebaseAdminFirestore();
+  const vipRef = db.collection('vipMembers').doc(firebaseUid);
+  const linkRef = db.collection('telegramUserLinks').doc(firebaseUid);
+
+  return db.runTransaction(async (transaction) => {
+    const [vipDoc, linkDoc] = await Promise.all([
+      transaction.get(vipRef),
+      transaction.get(linkRef),
+    ]);
+    if (!vipDoc.exists) {
+      throw new TelegramAccountLinkError('VIP member record not found.', 404);
+    }
+
+    const record = vipDoc.data() ?? {};
+    const memberTelegramId =
+      typeof record.telegramUserId === 'string'
+        ? record.telegramUserId
+        : undefined;
+    const linkedTelegramId = linkDoc.get('telegramUserId');
+    const verifiedTelegramUserId =
+      record.uid === firebaseUid &&
+      linkDoc.exists &&
+      linkDoc.get('uid') === firebaseUid &&
+      typeof linkedTelegramId === 'string' &&
+      linkedTelegramId === memberTelegramId
+        ? linkedTelegramId
+        : undefined;
+    const inviteLink =
+      typeof record.telegramInviteLink === 'string' &&
+      record.telegramInviteLink.startsWith('https://t.me/')
+        ? record.telegramInviteLink
+        : undefined;
+
+    transaction.update(vipRef, {
+      status: 'REVOKED',
+      telegramRemovalStatus: 'PENDING',
+      telegramRemovalError: FieldValue.delete(),
+      telegramInviteRevoked: !inviteLink,
+      telegramJoinRequestCleared: false,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      telegramUserId: verifiedTelegramUserId,
+      inviteLink,
+      previousNotificationSent: record.telegramNotificationSent === true,
+    };
+  });
+}
+
+export async function saveVipMembershipRevocationOutcome(
+  firebaseUid: string,
+  outcome: VipRevocationOutcome
+): Promise<void> {
+  await getFirebaseAdminFirestore()
+    .collection('vipMembers')
+    .doc(firebaseUid)
+    .update({
+      telegramRemovalStatus: outcome.telegramRemovalStatus,
+      telegramRemovalError:
+        outcome.telegramRemovalError ?? FieldValue.delete(),
+      telegramInviteRevoked: outcome.telegramInviteRevoked,
+      telegramJoinRequestCleared: outcome.telegramJoinRequestCleared,
+      telegramNotificationSent: outcome.notificationSent,
+      ...(outcome.telegramInviteRevoked
+        ? {
+            telegramInviteLink: FieldValue.delete(),
+            telegramInviteLinkMode: FieldValue.delete(),
+          }
+        : {}),
+      ...(outcome.telegramRemovalStatus === 'REMOVED'
+        ? { telegramWelcomeSentAt: FieldValue.delete() }
+        : {}),
+      telegramRemovalUpdatedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
 }
 
 export async function isReusableVipJoinRequestLink(

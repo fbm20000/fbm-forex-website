@@ -1628,6 +1628,28 @@ export default function App() {
               typeof data.telegramWelcomeSentAt === 'number'
                 ? data.telegramWelcomeSentAt
                 : undefined,
+            telegramRemovalStatus:
+              data.telegramRemovalStatus === 'PENDING' ||
+              data.telegramRemovalStatus === 'REMOVED' ||
+              data.telegramRemovalStatus === 'FAILED'
+                ? data.telegramRemovalStatus
+                : undefined,
+            telegramRemovalError:
+              typeof data.telegramRemovalError === 'string'
+                ? data.telegramRemovalError
+                : undefined,
+            telegramInviteRevoked:
+              typeof data.telegramInviteRevoked === 'boolean'
+                ? data.telegramInviteRevoked
+                : undefined,
+            telegramJoinRequestCleared:
+              typeof data.telegramJoinRequestCleared === 'boolean'
+                ? data.telegramJoinRequestCleared
+                : undefined,
+            telegramNotificationSent:
+              typeof data.telegramNotificationSent === 'boolean'
+                ? data.telegramNotificationSent
+                : undefined,
             createdAt: toMillis(data.createdAt),
             updatedAt: toMillis(data.updatedAt),
           };
@@ -2729,7 +2751,10 @@ export default function App() {
     async (
       payload: Record<string, unknown>,
       logMeta: { tradeId?: string; symbol: string; fallbackHeadline: string },
-      options?: { silentWhenUnconfigured?: boolean }
+      options?: {
+        silentWhenUnconfigured?: boolean;
+        suppressOutcomeToast?: boolean;
+      }
     ): Promise<{
       formattedMessage: string | null;
       telegramStatus: AlertDispatch['telegramStatus'];
@@ -2743,6 +2768,15 @@ export default function App() {
       telegramWelcomeDmSent?: boolean;
       telegramKicked?: boolean;
       resolvedTelegramUserId?: string;
+      websiteRevoked?: boolean;
+      telegramRemoved?: boolean;
+      telegramRemovalStatus?: VipMember['telegramRemovalStatus'];
+      telegramInviteRevoked?: boolean;
+      telegramJoinRequestCleared?: boolean;
+      telegramNotificationSent?: boolean;
+      telegramRevocationResultSaved?: boolean;
+      telegramRevocationResultError?: string;
+      telegramNotificationError?: string;
     } | null> => {
       if (!firebaseUser || !isAdmin) return null;
 
@@ -2781,6 +2815,15 @@ export default function App() {
           telegramWelcomeDmSent?: boolean;
           telegramKicked?: boolean;
           resolvedTelegramUserId?: string;
+          websiteRevoked?: boolean;
+          telegramRemoved?: boolean;
+          telegramRemovalStatus?: VipMember['telegramRemovalStatus'];
+          telegramInviteRevoked?: boolean;
+          telegramJoinRequestCleared?: boolean;
+          telegramNotificationSent?: boolean;
+          telegramRevocationResultSaved?: boolean;
+          telegramRevocationResultError?: string;
+          telegramNotificationError?: string;
           error?: string;
         } = {};
         if (rawText.trim()) {
@@ -2863,41 +2906,47 @@ export default function App() {
             ? 'sent'
             : telegramStatus;
 
-        await setDoc(doc(db, 'alertDispatches', dispatchId), {
-          id: dispatchId,
-          ...(logMeta.tradeId ? { tradeId: logMeta.tradeId.slice(0, 128) } : {}),
-          symbol: safeSymbol,
-          headline: safeHeadline,
-          telegramStatus: loggedTelegramStatus,
-          emailStatus,
-          recipientCount: Number(data.recipientCount ?? 0),
-          createdAt: serverTimestamp(),
-        });
+        if (payload.alertType !== 'VIP_REVOKE') {
+          await setDoc(doc(db, 'alertDispatches', dispatchId), {
+            id: dispatchId,
+            ...(logMeta.tradeId
+              ? { tradeId: logMeta.tradeId.slice(0, 128) }
+              : {}),
+            symbol: safeSymbol,
+            headline: safeHeadline,
+            telegramStatus: loggedTelegramStatus,
+            emailStatus,
+            recipientCount: Number(data.recipientCount ?? 0),
+            createdAt: serverTimestamp(),
+          });
+        }
 
-        if (telegramStatus === 'sent' && vipTelegramStatus === 'sent') {
-          showToast(
-            data.telegramEdited
-              ? `Updated existing VIP & Free Telegram post: ${safeHeadline}`
-              : `Sent to VIP & Free Telegram: ${safeHeadline}`
-          );
-        } else if (vipTelegramStatus === 'sent') {
-          showToast(
-            data.telegramEdited
-              ? `Updated existing VIP Telegram post: ${safeHeadline}`
-              : `Sent to VIP Telegram: ${safeHeadline}`
-          );
-        } else if (telegramStatus === 'sent') {
-          showToast(
-            data.telegramEdited
-              ? `Updated existing Telegram post: ${safeHeadline}`
-              : `Telegram alert sent: ${safeHeadline}`
-          );
-        } else if (data.vipTelegramError || data.telegramError) {
-          showToast(`Telegram error: ${data.vipTelegramError || data.telegramError}`);
-        } else if (!options?.silentWhenUnconfigured) {
-          showToast(
-            'Add TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in AI Studio Secrets for auto-alerts.'
-          );
+        if (!options?.suppressOutcomeToast) {
+          if (telegramStatus === 'sent' && vipTelegramStatus === 'sent') {
+            showToast(
+              data.telegramEdited
+                ? `Updated existing VIP & Free Telegram post: ${safeHeadline}`
+                : `Sent to VIP & Free Telegram: ${safeHeadline}`
+            );
+          } else if (vipTelegramStatus === 'sent') {
+            showToast(
+              data.telegramEdited
+                ? `Updated existing VIP Telegram post: ${safeHeadline}`
+                : `Sent to VIP Telegram: ${safeHeadline}`
+            );
+          } else if (telegramStatus === 'sent') {
+            showToast(
+              data.telegramEdited
+                ? `Updated existing Telegram post: ${safeHeadline}`
+                : `Telegram alert sent: ${safeHeadline}`
+            );
+          } else if (data.vipTelegramError || data.telegramError) {
+            showToast(`Telegram error: ${data.vipTelegramError || data.telegramError}`);
+          } else if (!options?.silentWhenUnconfigured) {
+            showToast(
+              'Add TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in AI Studio Secrets for auto-alerts.'
+            );
+          }
         }
 
         return {
@@ -2913,6 +2962,15 @@ export default function App() {
           telegramWelcomeDmSent: data.telegramWelcomeDmSent,
           telegramKicked: data.telegramKicked,
           resolvedTelegramUserId: data.resolvedTelegramUserId,
+          websiteRevoked: data.websiteRevoked,
+          telegramRemoved: data.telegramRemoved,
+          telegramRemovalStatus: data.telegramRemovalStatus,
+          telegramInviteRevoked: data.telegramInviteRevoked,
+          telegramJoinRequestCleared: data.telegramJoinRequestCleared,
+          telegramNotificationSent: data.telegramNotificationSent,
+          telegramRevocationResultSaved: data.telegramRevocationResultSaved,
+          telegramRevocationResultError: data.telegramRevocationResultError,
+          telegramNotificationError: data.telegramNotificationError,
         };
       } catch (err) {
         showToast(
@@ -5086,6 +5144,68 @@ export default function App() {
           ? Date.now() + durationDays * 86_400_000
           : 0
         : undefined;
+    const memberLabel =
+      member?.displayName || member?.traderHandle || 'VIP Member';
+
+    if (status === 'REVOKED') {
+      const res = await dispatchTelegramPayload(
+        {
+          alertType: 'VIP_REVOKE',
+          memberUid: uid,
+          displayName: memberLabel,
+          email: member?.email,
+          telegramUsername: formattedTgUser,
+          telegramUserId: cleanTgId || undefined,
+          telegramInviteLink: member?.telegramInviteLink,
+          durationDays: 0,
+          expiresAtMs: member?.expiresAtMs ?? Date.now(),
+          targetChannel: 'VIP_ONLY',
+        },
+        {
+          symbol: 'VIP',
+          fallbackHeadline: `VIP Revoked: ${memberLabel}`,
+        },
+        {
+          silentWhenUnconfigured: true,
+          suppressOutcomeToast: true,
+        }
+      );
+      if (!res?.websiteRevoked) return;
+
+      if (!res.telegramRemoved) {
+        showToast(
+          `Website VIP access revoked, but Telegram removal failed. ${
+            res.vipTelegramError ||
+            'Retry Telegram removal from the owner dashboard.'
+          }`
+        );
+        return;
+      }
+
+      const followUpIssues = [
+        !res.telegramInviteRevoked
+          ? 'The VIP invite link still needs revoking.'
+          : '',
+        !res.telegramJoinRequestCleared
+          ? 'A pending join request may still need declining.'
+          : '',
+        res.telegramNotificationSent === false
+          ? res.telegramNotificationError || 'The member notification was not delivered.'
+          : '',
+        res.telegramRevocationResultSaved === false
+          ? res.telegramRevocationResultError ||
+            'The Telegram result could not be saved; retry from the owner dashboard.'
+          : '',
+        res.vipTelegramError || '',
+      ].filter(Boolean);
+      showToast(
+        `Website VIP access revoked and Telegram removal confirmed for ${memberLabel}.${
+          followUpIssues.length ? ` ${followUpIssues.join(' ')}` : ''
+        }`
+      );
+      return;
+    }
+
     try {
       await updateDoc(doc(db, 'vipMembers', uid), {
         status,
@@ -5094,9 +5214,6 @@ export default function App() {
         ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
         updatedAt: serverTimestamp(),
       });
-
-      const memberLabel =
-        member?.displayName || member?.traderHandle || 'VIP Member';
 
       if (status === 'APPROVED') {
         const res = await dispatchTelegramPayload(
@@ -5151,10 +5268,10 @@ export default function App() {
           ? `Telegram access needs attention: ${res.vipTelegramError}`
           : 'Telegram invite could not be confirmed';
         showToast(`Approved ${memberLabel} (${planLabel}) — ${telegramResult}`);
-      } else if (status === 'REVOKED' || status === 'EXPIRED') {
+      } else if (status === 'EXPIRED') {
         const res = await dispatchTelegramPayload(
           {
-            alertType: status === 'EXPIRED' ? 'VIP_EXPIRED' : 'VIP_REVOKE',
+            alertType: 'VIP_EXPIRED',
             memberUid: uid,
             displayName: memberLabel,
             email: member?.email,
@@ -5167,10 +5284,7 @@ export default function App() {
           },
           {
             symbol: 'VIP',
-            fallbackHeadline:
-              status === 'EXPIRED'
-                ? `VIP Expired: ${memberLabel}`
-                : `VIP Revoked: ${memberLabel}`,
+            fallbackHeadline: `VIP Expired: ${memberLabel}`,
           },
           { silentWhenUnconfigured: true }
         );
@@ -5186,10 +5300,10 @@ export default function App() {
 
         showToast(
           res?.telegramKicked
-            ? `VIP ${status.toLowerCase()} for ${memberLabel} — removed from website & Telegram VIP channel`
+            ? `VIP expired for ${memberLabel} — removed from website & Telegram VIP channel`
             : res?.vipTelegramError
-            ? `Website VIP ${status.toLowerCase()} (${res.vipTelegramError})`
-            : `VIP member updated to ${status}`
+              ? `Website VIP expired (${res.vipTelegramError})`
+              : 'VIP member updated to EXPIRED'
         );
       } else {
         showToast(`VIP member updated to ${status}`);

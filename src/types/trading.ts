@@ -152,6 +152,11 @@ export interface VipMember {
   telegramInviteLink?: string;
   telegramInviteLinkMode?: 'JOIN_REQUEST';
   telegramWelcomeSentAt?: number;
+  telegramRemovalStatus?: 'PENDING' | 'REMOVED' | 'FAILED';
+  telegramRemovalError?: string;
+  telegramInviteRevoked?: boolean;
+  telegramJoinRequestCleared?: boolean;
+  telegramNotificationSent?: boolean;
   createdAt: number;
   updatedAt: number;
 }

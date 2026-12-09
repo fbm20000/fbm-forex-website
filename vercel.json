@@ -5,6 +5,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/dispatch-alerts.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{assets/fonts/**,public/assets/aistudio/**,node_modules/@resvg/resvg-wasm/index_bg.wasm,firebase-applet-config.json}"
+    },
     "api/**/*.ts": {
       "includeFiles": "{assets/fonts/**,public/assets/aistudio/**,node_modules/@resvg/resvg-wasm/index_bg.wasm,firebase-applet-config.json}"
     }

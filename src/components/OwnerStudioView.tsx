@@ -603,6 +603,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [editingVipTgUid, setEditingVipTgUid] = useState<string | null>(null);
   const [savingVipTgUid, setSavingVipTgUid] = useState<string | null>(null);
   const [refreshingVipLinkUid, setRefreshingVipLinkUid] = useState<string | null>(null);
+  const [processingVipRevocationUid, setProcessingVipRevocationUid] = useState<string | null>(null);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [inviteDurationDays, setInviteDurationDays] = useState<number>(30);
   const [creatingInvite, setCreatingInvite] = useState(false);
@@ -4216,6 +4217,17 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                               nowMs >= m.expiresAtMs)
                         );
                         const isActiveVip = m.status === 'APPROVED' && !isExpired;
+                        const pendingVipRevocationIsStale =
+                          m.telegramRemovalStatus === 'PENDING' &&
+                          nowMs - m.updatedAt > 60_000;
+                        const needsVipRevocationRetry =
+                          m.status === 'REVOKED' &&
+                          (m.telegramRemovalStatus === 'FAILED' ||
+                            pendingVipRevocationIsStale ||
+                            !m.telegramRemovalStatus ||
+                            (m.telegramRemovalStatus === 'REMOVED' &&
+                              (m.telegramInviteRevoked === false ||
+                                m.telegramJoinRequestCleared === false)));
                         const selectedDays = vipApprovalDuration[m.uid] ?? 30;
                         const isEditingTg = editingVipTgUid === m.uid;
                         const tgUserVal =
@@ -4291,34 +4303,35 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                       Not linked
                                     </span>
                                   )}
-                                  {m.telegramInviteLink && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        navigator.clipboard
-                                          ?.writeText(m.telegramInviteLink!)
-                                          .catch(() => {});
-                                        setCopiedInviteCode(m.uid);
-                                        setTimeout(
-                                          () =>
-                                            setCopiedInviteCode((c) =>
-                                              c === m.uid ? null : c
-                                            ),
-                                          1800
-                                        );
-                                      }}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#C5D0DF] rounded cursor-pointer"
-                                    >
-                                      {copiedInviteCode === m.uid ? (
-                                        <Check className="w-2.5 h-2.5 text-[#10B981]" />
-                                      ) : (
-                                        <Copy className="w-2.5 h-2.5" />
-                                      )}
-                                      {copiedInviteCode === m.uid
-                                        ? 'Copied'
-                                        : 'Invite Link'}
-                                    </button>
-                                  )}
+                                  {m.status === 'APPROVED' &&
+                                    m.telegramInviteLink && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard
+                                            ?.writeText(m.telegramInviteLink!)
+                                            .catch(() => {});
+                                          setCopiedInviteCode(m.uid);
+                                          setTimeout(
+                                            () =>
+                                              setCopiedInviteCode((c) =>
+                                                c === m.uid ? null : c
+                                              ),
+                                            1800
+                                          );
+                                        }}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#C5D0DF] rounded cursor-pointer"
+                                      >
+                                        {copiedInviteCode === m.uid ? (
+                                          <Check className="w-2.5 h-2.5 text-[#10B981]" />
+                                        ) : (
+                                          <Copy className="w-2.5 h-2.5" />
+                                        )}
+                                        {copiedInviteCode === m.uid
+                                          ? 'Copied'
+                                          : 'Invite Link'}
+                                      </button>
+                                    )}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -4332,6 +4345,30 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 {Boolean(m.telegramWelcomeSentAt) && (
                                   <div className="text-[10px] text-[#6E7B8F]">
                                     Private welcome DM sent
+                                  </div>
+                                )}
+                                {m.status === 'REVOKED' && (
+                                  <div
+                                    className={`text-[10px] ${
+                                      m.telegramRemovalStatus === 'REMOVED' &&
+                                      m.telegramInviteRevoked !== false &&
+                                      m.telegramJoinRequestCleared !== false
+                                        ? 'text-[#10B981]'
+                                        : 'text-[#F59E0B]'
+                                    }`}
+                                  >
+                                    Telegram removal:{' '}
+                                    {m.telegramRemovalStatus === 'REMOVED'
+                                      ? m.telegramInviteRevoked === false ||
+                                        m.telegramJoinRequestCleared === false
+                                        ? 'member removed; cleanup needs attention'
+                                        : 'confirmed'
+                                      : m.telegramRemovalStatus === 'PENDING'
+                                        ? 'pending'
+                                        : 'needs attention'}
+                                    {m.telegramRemovalError
+                                      ? ` · ${m.telegramRemovalError}`
+                                      : ''}
                                   </div>
                                 )}
                                 {isEditingTg && (
@@ -4435,19 +4472,51 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                     )}
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        onUpdateVipStatus(
+                                      disabled={processingVipRevocationUid === m.uid}
+                                      onClick={async () => {
+                                        setProcessingVipRevocationUid(m.uid);
+                                        try {
+                                          await onUpdateVipStatus(
+                                            m.uid,
+                                            'REVOKED',
+                                            undefined,
+                                            tgUserVal || undefined
+                                          );
+                                        } finally {
+                                          setProcessingVipRevocationUid(null);
+                                        }
+                                      }}
+                                      className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] disabled:opacity-50 border border-[#243044] text-[#EF4444] rounded cursor-pointer"
+                                    >
+                                      {processingVipRevocationUid === m.uid
+                                        ? 'Revoking...'
+                                        : 'Revoke'}
+                                    </button>
+                                  </>
+                                )}
+                                {needsVipRevocationRetry && (
+                                  <button
+                                    type="button"
+                                    disabled={processingVipRevocationUid === m.uid}
+                                    onClick={async () => {
+                                      setProcessingVipRevocationUid(m.uid);
+                                      try {
+                                        await onUpdateVipStatus(
                                           m.uid,
                                           'REVOKED',
                                           undefined,
                                           tgUserVal || undefined
-                                        )
+                                        );
+                                      } finally {
+                                        setProcessingVipRevocationUid(null);
                                       }
-                                      className="px-2.5 py-1 text-[11px] font-medium bg-[#131924] border border-[#243044] text-[#EF4444] rounded cursor-pointer"
-                                    >
-                                      Revoke
-                                    </button>
-                                  </>
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-medium bg-[#713F12] hover:bg-[#854D0E] disabled:opacity-50 border border-[#A16207] text-[#FDE68A] rounded cursor-pointer"
+                                  >
+                                    {processingVipRevocationUid === m.uid
+                                      ? 'Retrying...'
+                                      : 'Retry Telegram Removal'}
+                                  </button>
                                 )}
                                 <button
                                   type="button"

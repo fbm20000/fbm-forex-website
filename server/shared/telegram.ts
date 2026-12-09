@@ -12,16 +12,24 @@ import type { VerifiedFirebaseUser } from './auth.js';
 import { OWNER_EMAIL } from './auth.js';
 import {
   canApproveVipJoinRequest,
+  beginVipMembershipRevocation,
   consumeTelegramLinkChallenge,
   getVerifiedVipMember,
   getVipMemberForJoinRequest,
   isReusableVipJoinRequestLink,
   markVipWelcomeSent,
+  saveVipMembershipRevocationOutcome,
   saveVipJoinRequestLink,
   TelegramAccountLinkError,
   TelegramLinkTokenError,
 } from './firebaseAdmin.js';
 import type { VerifiedVipMember } from './firebaseAdmin.js';
+import {
+  revokeVipMembership,
+  type TelegramApiResult,
+  type VipRevocationResult,
+  type VipRevocationTelegramClient,
+} from './vipRevocation.js';
 import {
   renderOutcomeCardPngBuffer,
   renderSignalCardPngBuffer,
@@ -1703,6 +1711,62 @@ export interface DispatchPayload {
   expiresAtMs?: unknown;
 }
 
+function createVipRevocationTelegramClient(
+  token: string
+): VipRevocationTelegramClient {
+  const tgBase = `https://api.telegram.org/bot${encodeURIComponent(token)}`;
+
+  const call = async <T>(
+    method: string,
+    payload: Record<string, unknown>
+  ): Promise<TelegramApiResult<T>> => {
+    try {
+      const response = await fetch(`${tgBase}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(4500),
+      });
+      const json = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        result?: T;
+        description?: string;
+      };
+      return {
+        ok: response.ok && json.ok === true,
+        result: json.result,
+        description: json.description,
+      };
+    } catch {
+      return {
+        ok: false,
+        description: `Telegram ${method} request failed or timed out.`,
+      };
+    }
+  };
+
+  return {
+    getBot: () => call('getMe', {}),
+    getChatMember: (chatId, userId) =>
+      call('getChatMember', { chat_id: chatId, user_id: userId }),
+    declineChatJoinRequest: (chatId, userId) =>
+      call('declineChatJoinRequest', { chat_id: chatId, user_id: userId }),
+    banChatMember: (chatId, userId) =>
+      call('banChatMember', { chat_id: chatId, user_id: userId }),
+    revokeChatInviteLink: (chatId, inviteLink) =>
+      call('revokeChatInviteLink', {
+        chat_id: chatId,
+        invite_link: inviteLink,
+      }),
+    sendRemovalNotification: (userId) =>
+      call('sendMessage', {
+        chat_id: userId,
+        text: '🔒 <b>FBM FOREX — VIP ACCESS REVOKED</b>\n\nYour VIP membership access to the VIP Telegram channel and website VIP setups has been removed by the owner.',
+        parse_mode: 'HTML',
+      }),
+  };
+}
+
 export async function dispatchOwnerAlerts(options: {
   ownerUser: VerifiedFirebaseUser;
   body: DispatchPayload;
@@ -2936,12 +3000,65 @@ export async function dispatchOwnerAlerts(options: {
   let telegramKicked = false;
   let telegramWelcomeDmSent = false;
   let resolvedVipTelegramUserId = cleanStr(body.telegramUserId, 32);
+  let vipRevocationResult: VipRevocationResult | undefined;
+  let websiteRevoked = false;
+
+  if (alertType === 'VIP_REVOKE') {
+    const memberUid = cleanStr(body.memberUid, 128);
+    if (!memberUid) {
+      return {
+        ok: false,
+        status: 400,
+        body: {
+          ok: false,
+          websiteRevoked: false,
+          telegramRemoved: false,
+          error: 'A VIP member account is required for revocation.',
+        },
+      };
+    }
+
+    try {
+      vipRevocationResult = await revokeVipMembership(
+        memberUid,
+        vipNumericChatId || tgVipChatId || undefined,
+        {
+          revokeWebsiteAccess: beginVipMembershipRevocation,
+          saveTelegramOutcome: saveVipMembershipRevocationOutcome,
+        },
+        tgToken ? createVipRevocationTelegramClient(tgToken) : undefined
+      );
+      websiteRevoked = vipRevocationResult.websiteRevoked;
+      telegramKicked = vipRevocationResult.telegramRemoved;
+      vipTelegramStatus = vipRevocationResult.telegramRemoved
+        ? 'sent'
+        : 'failed';
+      vipTelegramError =
+        vipRevocationResult.telegramRemovalError ||
+        vipRevocationResult.resultPersistenceError;
+      upsertVipRegistryEntry({ uid: memberUid, status: 'REVOKED' });
+    } catch (err) {
+      const status =
+        err instanceof TelegramAccountLinkError ? err.statusCode : 503;
+      return {
+        ok: false,
+        status,
+        body: {
+          ok: false,
+          websiteRevoked: false,
+          telegramRemoved: false,
+          error:
+            err instanceof TelegramAccountLinkError
+              ? err.message
+              : 'Unable to persist VIP revocation in Firestore.',
+        },
+      };
+    }
+  }
 
   if (
     tgToken &&
-    (alertType === 'VIP_APPROVED' ||
-      alertType === 'VIP_REVOKE' ||
-      alertType === 'VIP_EXPIRED')
+    (alertType === 'VIP_APPROVED' || alertType === 'VIP_EXPIRED')
   ) {
     if (!tgVipChatId) {
       telegramStatus = tgChatId ? 'skipped' : 'not_configured';
@@ -3315,7 +3432,7 @@ export async function dispatchOwnerAlerts(options: {
           });
         }
       } else {
-        // VIP_EXPIRED or VIP_REVOKE: Kick/decline member from Telegram VIP channel & revoke invite link
+        // VIP_EXPIRED: Kick/decline member from Telegram VIP channel & revoke invite link
         if (numericTgUid) {
           if (body.declineJoinRequest === true) {
             await fetch(`${tgBase}/declineChatJoinRequest`, {
@@ -3679,6 +3796,34 @@ export async function dispatchOwnerAlerts(options: {
       ...(generatedVipInviteLink ? { telegramInviteLink: generatedVipInviteLink } : {}),
       ...(telegramWelcomeDmSent ? { telegramWelcomeDmSent: true } : {}),
       ...(telegramKicked ? { telegramKicked: true } : {}),
+      ...(alertType === 'VIP_REVOKE'
+        ? {
+            websiteRevoked,
+            telegramRemoved: vipRevocationResult?.telegramRemoved ?? false,
+            telegramRemovalStatus:
+              vipRevocationResult?.telegramRemovalStatus ?? 'FAILED',
+            telegramInviteRevoked:
+              vipRevocationResult?.telegramInviteRevoked ?? false,
+            telegramJoinRequestCleared:
+              vipRevocationResult?.telegramJoinRequestCleared ?? false,
+            telegramNotificationSent:
+              vipRevocationResult?.notificationSent ?? false,
+            telegramRevocationResultSaved:
+              vipRevocationResult?.resultSaved ?? false,
+            ...(vipRevocationResult?.resultPersistenceError
+              ? {
+                  telegramRevocationResultError:
+                    vipRevocationResult.resultPersistenceError,
+                }
+              : {}),
+            ...(vipRevocationResult?.notificationError
+              ? {
+                  telegramNotificationError:
+                    vipRevocationResult.notificationError,
+                }
+              : {}),
+          }
+        : {}),
       ...(resolvedVipTelegramUserId
         ? { resolvedTelegramUserId: resolvedVipTelegramUserId }
         : {}),
