@@ -39,6 +39,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { PRESET_SYMBOLS } from '../data/marketSeed';
+import { formatGhanaMacroTime } from '../utils/economicCalendar';
 import {
   AlertDispatch,
   AlertSubscriber,
@@ -4814,7 +4815,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 {ev.impact}
                               </span>
                               <span className="text-[#8B97A8] font-mono tabular-nums">
-                                {new Date(ev.scheduledAt).toLocaleString()}
+                                {formatGhanaMacroTime(ev.scheduledAt)}
                               </span>
                               <span className="text-[11px] text-[#6E7B8F]">
                                 · {isManualCustom ? 'Manual Event' : 'Auto Feed'}

@@ -14,12 +14,12 @@ const event = {
   websiteUrl: 'https://fbmforex.app',
 };
 
-test('builds a concise macro alert with forecast, previous, and UTC time', () => {
+test('builds a concise macro alert with forecast, previous, and Ghana time', () => {
   const alert = buildMacroEventAlertMessage(event);
 
   assert.match(alert.htmlText, /Core CPI &lt;monthly&gt;/);
   assert.match(alert.plainText, /Forecast: 0\.3% · Previous: 0\.2%/);
-  assert.match(alert.plainText, /9 Dec 2026, 21:30 UTC/);
+  assert.match(alert.plainText, /9 Dec 2026, 9:30 PM Ghana time/);
   assert.match(alert.plainText, /Signals paused near release/);
   assert.doesNotMatch(alert.plainText, /Live Q&A|wide spreads|Please prepare/);
   assert.equal(alert.replyMarkup, undefined);

@@ -1,3 +1,5 @@
+import { formatGhanaMacroTime } from '../../src/utils/economicCalendar.js';
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -9,21 +11,6 @@ function escapeHtml(value: string): string {
     };
     return entities[character];
   });
-}
-
-function formatUtcTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Time TBD';
-  const formatted = new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-    timeZone: 'UTC',
-  }).format(date);
-  return `${formatted} UTC`;
 }
 
 function safeWebsiteUrl(value: string): string {
@@ -55,7 +42,7 @@ export function buildMacroEventAlertMessage(input: {
   const currency = input.currency || 'USD';
   const impact = input.impact || 'HIGH';
   const title = input.title;
-  const scheduledAt = formatUtcTime(input.scheduledAt);
+  const scheduledAt = formatGhanaMacroTime(input.scheduledAt);
   const forecast = input.forecast || '—';
   const previous = input.previous || '—';
   const tradingNotice = input.pauseTrading

@@ -1,10 +1,32 @@
-import { EconomicEvent } from '../types/trading';
+import type { EconomicEvent } from '../types/trading.js';
 
 export interface EconomicCalendarFeedResponse {
   events: EconomicEvent[];
   syncedAt: number;
   provider: string;
   cached?: boolean;
+}
+
+export function formatGhanaMacroTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Time TBD';
+
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Africa/Accra',
+  }).formatToParts(date);
+  const getPart = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+  const dayPeriod = getPart('dayPeriod').toUpperCase();
+
+  return `${getPart('day')} ${getPart('month')} ${getPart('year')}, ${getPart(
+    'hour'
+  )}:${getPart('minute')} ${dayPeriod} Ghana time`;
 }
 
 export async function fetchAutoEconomicCalendar(

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Clock, RefreshCw, ShieldAlert } from 'lucide-react';
 import { EconomicEvent, EventCurrency } from '../types/trading';
+import { formatGhanaMacroTime } from '../utils/economicCalendar';
 
 interface SessionNewsStripProps {
   events: EconomicEvent[];
@@ -77,17 +78,6 @@ function getNextKillzoneCountdown(now: Date): string {
   const hrs = Math.floor(minsToNext / 60);
   const mins = minsToNext % 60;
   return `Next ${nextLabel} in ${hrs}h ${mins}m`;
-}
-
-function formatEventTime(isoStr: string): string {
-  const dt = new Date(isoStr);
-  if (isNaN(dt.getTime())) return isoStr;
-  return dt.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 }
 
 function formatEventCountdown(
@@ -439,7 +429,7 @@ export const SessionNewsStrip: React.FC<SessionNewsStripProps> = ({
                       </div>
 
                       <div className="text-[11px] font-mono tabular-nums text-[#8B97A8]">
-                        {formatEventTime(ev.scheduledAt)}
+                        {formatGhanaMacroTime(ev.scheduledAt)}
                       </div>
 
                       <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-[#18202C] text-[11px] font-mono tabular-nums">
