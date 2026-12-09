@@ -15,6 +15,45 @@ interface TelegramLoginButtonProps {
   onLinked: (account: TelegramLinkedAccount) => void;
 }
 
+const ID_TOKEN_TIMEOUT_MS = 10_000;
+const LINK_REQUEST_TIMEOUT_MS = 15_000;
+
+function createAbortError(): Error {
+  const error = new Error('Telegram link setup was cancelled.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal: AbortSignal,
+  timeoutMessage: string
+): Promise<T> {
+  let timeoutId: number | undefined;
+  let abortHandler: (() => void) | undefined;
+
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeoutId = window.setTimeout(
+      () => reject(new Error(timeoutMessage)),
+      timeoutMs
+    );
+  });
+  const abortPromise = new Promise<T>((_, reject) => {
+    if (signal.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    abortHandler = () => reject(createAbortError());
+    signal.addEventListener('abort', abortHandler, { once: true });
+  });
+
+  return Promise.race([promise, timeoutPromise, abortPromise]).finally(() => {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    if (abortHandler) signal.removeEventListener('abort', abortHandler);
+  });
+}
+
 declare global {
   interface Window {
     onFbmTelegramAuth?: (user: TelegramWidgetUser) => void;
@@ -29,10 +68,13 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
   const widgetRef = useRef<HTMLDivElement>(null);
   const onLinkedRef = useRef(onLinked);
   const busyRef = useRef(false);
+  const startingLinkRef = useRef(false);
   const [linking, setLinking] = useState(false);
   const [startingLink, setStartingLink] = useState(false);
   const [waitingForBot, setWaitingForBot] = useState(false);
+  const [telegramDeepLink, setTelegramDeepLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const linkAbortRef = useRef<AbortController | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -41,7 +83,11 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
 
   useEffect(
     () => () => {
+      linkAbortRef.current?.abort();
+      linkAbortRef.current = null;
+      startingLinkRef.current = false;
       pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
     },
     []
   );
@@ -72,6 +118,9 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
           throw new Error(result.error || 'Unable to check Telegram linking status.');
         }
         if (result.account) {
+          setWaitingForBot(false);
+          setTelegramDeepLink(null);
+          setError(null);
           onLinkedRef.current(result.account);
           return;
         }
@@ -79,11 +128,13 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
 
       if (!controller.signal.aborted) {
         setWaitingForBot(false);
+        setTelegramDeepLink(null);
         setError('This Telegram link expired. Click Connect Telegram to try again.');
       }
     } catch (err) {
       if (!controller.signal.aborted) {
         setWaitingForBot(false);
+        setTelegramDeepLink(null);
         setError(
           err instanceof Error
             ? err.message
@@ -98,7 +149,7 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
   };
 
   const handleConnectTelegram = async () => {
-    if (!firebaseUser || startingLink || waitingForBot) return;
+    if (!firebaseUser || startingLinkRef.current || waitingForBot) return;
 
     const username = botUsername?.trim().replace(/^@+/, '');
     if (!username || !/^[a-zA-Z0-9_]{5,32}$/.test(username)) {
@@ -106,30 +157,67 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
       return;
     }
 
-    const popup = window.open('about:blank', '_blank');
-    if (!popup) {
-      setError('Allow pop-ups to open the Telegram bot and connect your account.');
-      return;
-    }
-    popup.opener = null;
+    const controller = new AbortController();
+    linkAbortRef.current = controller;
+    startingLinkRef.current = true;
     pollAbortRef.current?.abort();
+    setTelegramDeepLink(null);
     setStartingLink(true);
     setError(null);
     try {
-      const token = await firebaseUser.getIdToken();
-      const response = await fetch('/api/telegram-auth', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ action: 'create-link-token' }),
-      });
-      const result = (await response.json()) as {
+      const token = await withTimeout(
+        firebaseUser.getIdToken(),
+        ID_TOKEN_TIMEOUT_MS,
+        controller.signal,
+        'Signing in took too long. Please try again.'
+      );
+
+      const requestController = new AbortController();
+      const abortRequest = () => requestController.abort();
+      controller.signal.addEventListener('abort', abortRequest, { once: true });
+      const requestTimeoutId = window.setTimeout(
+        abortRequest,
+        LINK_REQUEST_TIMEOUT_MS
+      );
+      let response: Response;
+      let result: {
         token?: string;
         expiresAtMs?: number;
         error?: string;
       };
+      try {
+        response = await fetch('/api/telegram-auth', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ action: 'create-link-token' }),
+          signal: requestController.signal,
+        });
+        result = (await response.json()) as {
+          token?: string;
+          expiresAtMs?: number;
+          error?: string;
+        };
+      } catch (err) {
+        if (controller.signal.aborted) throw createAbortError();
+        if (requestController.signal.aborted) {
+          throw new Error(
+            'Creating the Telegram link timed out. Check your connection and try again.'
+          );
+        }
+        if (err instanceof SyntaxError) {
+          throw new Error('The server returned an invalid response. Please try again.');
+        }
+        throw new Error(
+          'Could not reach the Telegram link service. Check your connection and try again.'
+        );
+      } finally {
+        window.clearTimeout(requestTimeoutId);
+        controller.signal.removeEventListener('abort', abortRequest);
+      }
+
       if (
         !response.ok ||
         typeof result.token !== 'string' ||
@@ -142,22 +230,40 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
 
       const deepLink = new URL(`https://t.me/${username}`);
       deepLink.searchParams.set('start', `link_${result.token}`);
-      popup.location.replace(deepLink.toString());
-
+      setTelegramDeepLink(deepLink.toString());
       setWaitingForBot(true);
-      const controller = new AbortController();
-      pollAbortRef.current = controller;
-      void pollForTelegramLink(firebaseUser, result.expiresAtMs, controller);
+      const pollController = new AbortController();
+      pollAbortRef.current = pollController;
+      void pollForTelegramLink(firebaseUser, result.expiresAtMs, pollController);
     } catch (err) {
-      popup.close();
+      if (controller.signal.aborted) return;
       setError(
         err instanceof Error
           ? err.message
           : 'Unable to create a Telegram link. Please try again.'
       );
     } finally {
-      setStartingLink(false);
+      if (linkAbortRef.current === controller) {
+        linkAbortRef.current = null;
+        startingLinkRef.current = false;
+        setStartingLink(false);
+      }
     }
+  };
+
+  const cancelLinkPreparation = () => {
+    const controller = linkAbortRef.current;
+    linkAbortRef.current = null;
+    startingLinkRef.current = false;
+    controller?.abort();
+    setStartingLink(false);
+  };
+
+  const cancelWaitingForBot = () => {
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+    setWaitingForBot(false);
+    setTelegramDeepLink(null);
   };
 
   useEffect(() => {
@@ -252,10 +358,38 @@ export const TelegramLoginButton: React.FC<TelegramLoginButtonProps> = ({
             ? 'Waiting for Telegram...'
             : 'Connect Telegram'}
       </button>
+      {startingLink && (
+        <button
+          type="button"
+          onClick={cancelLinkPreparation}
+          className="w-full rounded-md border border-[#526174] px-3 py-2 text-xs font-semibold text-[#A8B4C4] transition-colors hover:bg-white/5"
+        >
+          Cancel
+        </button>
+      )}
       {waitingForBot && (
-        <p className="text-[11px] text-[#A8B4C4]" role="status">
-          Press Start in the Telegram bot, then return here. This link can only be used once.
-        </p>
+        <>
+          {telegramDeepLink && (
+            <a
+              href={telegramDeepLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block w-full rounded-md bg-[#168AC0] px-3 py-2 text-center text-xs font-semibold text-white transition-colors hover:bg-[#1179A9]"
+            >
+              Open Telegram
+            </a>
+          )}
+          <p className="text-[11px] text-[#A8B4C4]" role="status">
+            Tap Open Telegram, press Start in the bot, then return here. This link can only be used once.
+          </p>
+          <button
+            type="button"
+            onClick={cancelWaitingForBot}
+            className="w-full rounded-md border border-[#526174] px-3 py-2 text-xs font-semibold text-[#A8B4C4] transition-colors hover:bg-white/5"
+          >
+            Stop waiting
+          </button>
+        </>
       )}
       {linking && (
         <p className="text-[11px] text-[#A8B4C4]" role="status">
