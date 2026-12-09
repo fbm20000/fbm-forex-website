@@ -726,7 +726,7 @@ async function sendPrivateVipWelcomeDm(options: {
     `Welcome ${mentionHtml} to the official <b>FBM FOREX VIP Channel</b>!`,
     `• <b>Membership Duration:</b> ${escapeHtml(daysText)}\n• <b>Access Expires:</b> ${escapeHtml(exactExpiryDate)}`,
     inviteLink
-      ? '👇 Tap below, then confirm Join in Telegram to enter the private <b>FBM FOREX VIP Channel</b>. This personal link can be used once:'
+      ? '👇 Tap below, then confirm Join in Telegram to enter the private <b>FBM FOREX VIP Channel</b>. This personal link remains valid during your membership:'
       : 'Your VIP access is approved, but a working channel invite could not be created. Please contact the owner for a new invite link.',
   ];
   const buttons: Array<Array<{ text: string; url: string }>> = [];
@@ -2938,6 +2938,49 @@ export async function dispatchOwnerAlerts(options: {
                 unbanJson.description ||
                   `Telegram could not lift this member's channel ban (HTTP ${unbanRes.status}).`
               ).slice(0, 180);
+            } else {
+              try {
+                const memberCheckResp = await fetch(
+                  `${tgBase}/getChatMember?chat_id=${encodeURIComponent(
+                    resolvedVipChatId
+                  )}&user_id=${numericTgUid}`,
+                  { signal: AbortSignal.timeout(4500) }
+                );
+                const memberCheckJson = (await memberCheckResp
+                  .json()
+                  .catch(() => ({}))) as {
+                  ok?: boolean;
+                  result?: {
+                    status?: string;
+                    user?: { username?: string };
+                  };
+                };
+                if (memberCheckResp.ok && memberCheckJson.ok) {
+                  const actualUsername = memberCheckJson.result?.user?.username
+                    ?.trim()
+                    .replace(/^@+/, '')
+                    .toLowerCase();
+                  if (memberCheckJson.result?.status === 'kicked') {
+                    vipTelegramError =
+                      'Telegram still reports this linked account as banned. Verify the Telegram ID and bot ban permissions.';
+                  } else if (
+                    cleanHandle &&
+                    actualUsername &&
+                    actualUsername !== cleanHandle
+                  ) {
+                    vipTelegramError =
+                      'The linked Telegram ID does not match the saved username. Correct the Telegram details and reissue.';
+                  }
+                }
+              } catch (err) {
+                const checkError =
+                  err instanceof Error
+                    ? err.message.slice(0, 110)
+                    : 'Unable to verify Telegram account status.';
+                vipTelegramError = vipTelegramError
+                  ? `${vipTelegramError}; ${checkError}`.slice(0, 180)
+                  : `Ban removal succeeded, but Telegram could not verify the linked ID: ${checkError}`;
+              }
             }
           } catch (err) {
             vipTelegramError =
@@ -2991,14 +3034,25 @@ export async function dispatchOwnerAlerts(options: {
           generatedVipInviteLink = existingInviteLink;
         } else {
           try {
+            const inviteParams: {
+              chat_id: string;
+              name: string;
+              expire_date?: number;
+            } = {
+              chat_id: resolvedVipChatId,
+              name: `VIP · ${memberDisplayName}`.slice(0, 32),
+            };
+            const maxInviteLifetimeMs = 366 * 24 * 60 * 60 * 1000;
+            if (
+              expiresAtMs > Date.now() &&
+              expiresAtMs <= Date.now() + maxInviteLifetimeMs
+            ) {
+              inviteParams.expire_date = Math.floor(expiresAtMs / 1000);
+            }
             const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: resolvedVipChatId,
-                name: `VIP · ${memberDisplayName}`.slice(0, 32),
-                member_limit: 1,
-              }),
+              body: JSON.stringify(inviteParams),
               signal: AbortSignal.timeout(4500),
             });
             const inviteJson = (await inviteResp.json().catch(() => ({}))) as {

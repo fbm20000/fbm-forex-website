@@ -4073,7 +4073,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                 VIP Member Access Control &amp; Invite Codes
               </h2>
               <p className="text-xs text-[#8B97A8] mt-0.5">
-                Approve timed or lifetime access and issue a one-use Telegram join link. Members must tap Join; reissuing attempts to lift a channel ban when their numeric Telegram ID is linked.
+                Approve timed or lifetime access and issue a personal Telegram invite that remains reusable during membership. Members must tap Join; reissuing attempts to lift a channel ban when their numeric Telegram ID is linked.
               </p>
             </div>
 

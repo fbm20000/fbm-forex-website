@@ -5071,8 +5071,8 @@ export default function App() {
             : 'Lifetime VIP';
         const telegramResult = res?.telegramInviteLink
           ? res.telegramWelcomeDmSent
-            ? 'fresh one-use channel invite and private welcome sent'
-            : 'fresh one-use channel invite ready'
+            ? 'fresh membership invite and private welcome sent'
+            : 'fresh membership invite ready'
           : res?.vipTelegramError
           ? `Telegram access needs attention: ${res.vipTelegramError}`
           : 'Telegram invite could not be confirmed';
@@ -5181,9 +5181,9 @@ export default function App() {
           res.vipTelegramError
             ? `Fresh invite issued for ${memberLabel}, but Telegram needs attention: ${res.vipTelegramError}`
             : res.telegramWelcomeDmSent
-            ? `Fresh one-use invite created & sent to ${memberLabel}`
+            ? `Fresh membership invite created & sent to ${memberLabel}`
             : member.telegramUserId || res.resolvedTelegramUserId
-            ? `Fresh one-use invite saved for ${memberLabel}; share it with them`
+            ? `Fresh membership invite saved for ${memberLabel}; share it with them`
             : `Fresh invite saved for ${memberLabel}; if Telegram still says expired, add their numeric TG ID under Edit TG and reissue`
         );
       } else if (res?.vipTelegramError) {
