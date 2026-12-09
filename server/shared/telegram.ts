@@ -41,6 +41,7 @@ import {
   buildPublicWebPushEvent,
   sendPublicWebPush,
 } from './webPush.js';
+import { buildMacroEventAlertMessage } from './macroAlert.js';
 import {
   cleanStr,
   escapeHtml,
@@ -1694,7 +1695,10 @@ export interface DispatchPayload {
   currency?: unknown;
   impact?: unknown;
   scheduledAt?: unknown;
+  forecast?: unknown;
+  previous?: unknown;
   pauseTrading?: unknown;
+  includeWebsiteLink?: unknown;
   recipients?: unknown;
   category?: unknown;
   ctaLabel?: unknown;
@@ -2059,60 +2063,20 @@ export async function dispatchOwnerAlerts(options: {
       };
     }
     headline = `Macro Alert (${currency} · ${impact}): ${title}`.slice(0, 160);
-    const links = buildTelegramLinksBlock({
-      tradesUrl,
-      liveChatUrl,
-      primaryPromptHtml: liveChatUrl.startsWith('https://')
-        ? `Follow live updates and trader discussion on <a href="${escapeHtml(
-            liveChatUrl
-          )}">fbm forex Live Q&amp;A</a>.`
-        : 'Follow live updates and trader discussion on fbm forex:',
-      primaryPromptPlain: 'Follow live updates and trader discussion on fbm forex:',
+    const macroAlert = buildMacroEventAlertMessage({
+      currency,
+      impact,
+      title,
+      scheduledAt,
+      forecast: cleanStr(body.forecast, 32),
+      previous: cleanStr(body.previous, 32),
+      pauseTrading,
+      includeWebsiteLink: body.includeWebsiteLink === true,
+      websiteUrl: baseSiteUrl,
     });
-
-    htmlText = [
-      `⚠️ <b>FBM FOREX — ${escapeHtml(impact)} IMPACT NEWS ALERT</b>`,
-      `Please prepare for an upcoming <b>${escapeHtml(
-        impact
-      )} impact</b> economic release for <b>${escapeHtml(currency)}</b>: <b>${escapeHtml(
-        title
-      )}</b>.`,
-      [
-        scheduledAt ? `• <b>Scheduled Time:</b> ${escapeHtml(scheduledAt)}` : '',
-        pauseTrading
-          ? '⏸ <b>Trading Notice:</b> New trade alerts are temporarily paused around this release to avoid wide spreads and sudden spikes.'
-          : '📌 <i>Manage open positions carefully and allow spreads to stabilize around the announcement.</i>',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      links.html,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    plainText = [
-      `FBM FOREX — ${impact} IMPACT NEWS ALERT`,
-      `Please prepare for an upcoming ${impact} impact economic release for ${currency}: ${title}.`,
-      [
-        scheduledAt ? `Scheduled Time: ${scheduledAt}` : '',
-        pauseTrading
-          ? 'Trading Notice: New trade alerts are temporarily paused around this release to avoid wide spreads and sudden spikes.'
-          : 'Manage open positions carefully and allow spreads to stabilize around the announcement.',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      links.plain,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    if (liveChatUrl.startsWith('https://')) {
-      replyMarkup = {
-        inline_keyboard: [
-          [{ text: '🌐 Open Website & Live Q&A', url: liveChatUrl }],
-        ],
-      };
-    }
+    htmlText = macroAlert.htmlText;
+    plainText = macroAlert.plainText;
+    replyMarkup = macroAlert.replyMarkup;
   } else if (alertType === 'RECAP') {
     const periodLabel = cleanStr(body.periodLabel, 40) || 'Weekly Performance';
     const totalClosed =

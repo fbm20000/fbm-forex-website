@@ -5723,6 +5723,7 @@ export default function App() {
     actualTone?: EconomicEventTone;
     pauseTrading: boolean;
     notifyTelegram?: boolean;
+    includeWebsiteLink?: boolean;
   }) => {
     if (!firebaseUser || !isAdmin) return;
     const eventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
@@ -5750,8 +5751,11 @@ export default function App() {
             currency: ev.currency,
             impact: ev.impact,
             title: ev.title,
-            scheduledAt: new Date(ev.scheduledAt).toUTCString(),
+            scheduledAt: ev.scheduledAt,
+            forecast: ev.forecast || '',
+            previous: ev.previous || '',
             pauseTrading: Boolean(ev.pauseTrading),
+            includeWebsiteLink: ev.includeWebsiteLink === true,
           },
           {
             symbol: ev.currency,
@@ -5819,7 +5823,9 @@ export default function App() {
             currency: ev.currency,
             impact: ev.impact,
             title: ev.title,
-            scheduledAt: new Date(ev.scheduledAt).toUTCString(),
+            scheduledAt: ev.scheduledAt,
+            forecast: ev.forecast || '',
+            previous: ev.previous || '',
             pauseTrading: true,
           },
           {

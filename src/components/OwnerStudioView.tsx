@@ -291,6 +291,7 @@ interface OwnerStudioViewProps {
     previous?: string;
     pauseTrading: boolean;
     notifyTelegram?: boolean;
+    includeWebsiteLink?: boolean;
   }) => Promise<void>;
   onDeleteEconomicEvent: (eventId: string) => Promise<void>;
   onUpdateChannel: (
@@ -665,6 +666,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [evtPrevious, setEvtPrevious] = useState('');
   const [evtPause, setEvtPause] = useState(true);
   const [evtNotifyTelegram, setEvtNotifyTelegram] = useState(true);
+  const [evtIncludeWebsiteLink, setEvtIncludeWebsiteLink] = useState(false);
   const [evtError, setEvtError] = useState<string | null>(null);
   const [evtSaving, setEvtSaving] = useState(false);
   const [calendarFilterCcy, setCalendarFilterCcy] =
@@ -1376,6 +1378,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         previous: evtPrevious.trim() ? evtPrevious.trim().slice(0, 32) : undefined,
         pauseTrading: evtPause,
         notifyTelegram: evtNotifyTelegram,
+        includeWebsiteLink: evtIncludeWebsiteLink,
       });
       setEvtTitle('');
       setEvtForecast('');
@@ -4653,6 +4656,15 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     className="accent-[#3B82F6]"
                   />
                   <span>Send Telegram macro alert on publish</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[#C5D0DF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={evtIncludeWebsiteLink}
+                    onChange={(e) => setEvtIncludeWebsiteLink(e.target.checked)}
+                    className="accent-[#3B82F6]"
+                  />
+                  <span>Add website button to the alert</span>
                 </label>
               </div>
 
