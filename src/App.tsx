@@ -210,6 +210,7 @@ export default function App() {
     null
   );
   const vipExpireSweepLockRef = useRef<Set<string>>(new Set());
+  const vipExpireRetryAtRef = useRef<Map<string, number>>(new Map());
   const syncedTgMemberIdsRef = useRef<Set<string>>(new Set());
   const delayedWelcomeLockRef = useRef<Set<string>>(new Set());
 
@@ -1266,30 +1267,7 @@ export default function App() {
       (!vipExpiresAtMs || vipExpiresAtMs === 0 || nowMs < vipExpiresAtMs)
   );
 
-  // 5a. Auto-transition expired VIP member doc to EXPIRED on website
-  useEffect(() => {
-    if (
-      !authReady ||
-      !firebaseUser ||
-      vipStatus !== 'APPROVED' ||
-      !vipExpiresAtMs ||
-      vipExpiresAtMs <= 0 ||
-      nowMs < vipExpiresAtMs + 5000
-    ) {
-      return;
-    }
-    const lockKey = `self_exp_${firebaseUser.uid}_${vipExpiresAtMs}`;
-    if (vipExpireSweepLockRef.current.has(lockKey)) return;
-    vipExpireSweepLockRef.current.add(lockKey);
-    void updateDoc(doc(db, 'vipMembers', firebaseUser.uid), {
-      status: 'EXPIRED',
-      updatedAt: serverTimestamp(),
-    }).catch(() => {
-      // Non-blocking; owner sweep will also mark EXPIRED
-    });
-  }, [authReady, firebaseUser, vipStatus, vipExpiresAtMs, nowMs]);
-
-  // 5b. Fetch VIP Payloads strictly for Owner or Active Approved VIP Members
+  // 5a. Fetch VIP Payloads strictly for Owner or Active Approved VIP Members
   useEffect(() => {
     if (!authReady || !firebaseUser || (!isAdmin && !isEffectiveVip)) {
       setVipPayloads({});
@@ -5038,12 +5016,6 @@ export default function App() {
         ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
         ...(formattedTgUser ? { telegramUsername: formattedTgUser } : {}),
         ...(cleanTgId ? { telegramUserId: cleanTgId } : {}),
-        ...(status === 'REVOKED' || status === 'EXPIRED'
-          ? {
-              telegramWelcomeSentAt: deleteField(),
-              telegramInviteLink: deleteField(),
-            }
-          : {}),
         updatedAt: serverTimestamp(),
       });
 
@@ -5061,6 +5033,7 @@ export default function App() {
             telegramUserId: cleanTgId || undefined,
             telegramInviteLink: member?.telegramInviteLink,
             reuseInviteLink: false,
+            approveJoinRequest: true,
             durationDays: durationDays ?? 0,
             expiresAtMs: expiresAtMs ?? 0,
             targetChannel: 'VIP_ONLY',
@@ -5096,13 +5069,14 @@ export default function App() {
           durationDays && durationDays > 0
             ? `${durationDays} days`
             : 'Lifetime VIP';
-        showToast(
-          res?.telegramWelcomeDmSent
-            ? `Approved ${memberLabel} (${planLabel}) — private Telegram welcome & invite sent!`
-            : res?.telegramInviteLink
-            ? `Approved ${memberLabel} (${planLabel}) — join link ready (private DM sends when user opens bot)`
-            : `Approved VIP (${planLabel})`
-        );
+        const telegramResult = res?.telegramInviteLink
+          ? res.telegramWelcomeDmSent
+            ? 'fresh one-use channel invite and private welcome sent'
+            : 'fresh one-use channel invite ready'
+          : res?.vipTelegramError
+          ? `Telegram access needs attention: ${res.vipTelegramError}`
+          : 'Telegram invite could not be confirmed';
+        showToast(`Approved ${memberLabel} (${planLabel}) — ${telegramResult}`);
       } else if (status === 'REVOKED' || status === 'EXPIRED') {
         const res = await dispatchTelegramPayload(
           {
@@ -5126,6 +5100,14 @@ export default function App() {
           },
           { silentWhenUnconfigured: true }
         );
+
+        if (res?.telegramKicked) {
+          await updateDoc(doc(db, 'vipMembers', uid), {
+            telegramWelcomeSentAt: deleteField(),
+            telegramInviteLink: deleteField(),
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         if (
           res?.resolvedTelegramUserId &&
@@ -5173,6 +5155,7 @@ export default function App() {
           telegramUserId: member.telegramUserId,
           telegramInviteLink: member.telegramInviteLink,
           reuseInviteLink: false,
+          approveJoinRequest: true,
           durationDays: daysLeft,
           expiresAtMs: member.expiresAtMs ?? 0,
           targetChannel: 'VIP_ONLY',
@@ -5195,9 +5178,13 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
         showToast(
-          res.telegramWelcomeDmSent
-            ? `Fresh VIP Telegram link created & texted to ${memberLabel}`
-            : `Fresh VIP Telegram link saved for ${memberLabel}`
+          res.vipTelegramError
+            ? `Fresh invite issued for ${memberLabel}, but Telegram needs attention: ${res.vipTelegramError}`
+            : res.telegramWelcomeDmSent
+            ? `Fresh one-use invite created & sent to ${memberLabel}`
+            : member.telegramUserId || res.resolvedTelegramUserId
+            ? `Fresh one-use invite saved for ${memberLabel}; share it with them`
+            : `Fresh invite saved for ${memberLabel}; if Telegram still says expired, add their numeric TG ID under Edit TG and reissue`
         );
       } else if (res?.vipTelegramError) {
         showToast(`Could not create VIP link: ${res.vipTelegramError}`);
@@ -5214,7 +5201,7 @@ export default function App() {
     }
     const expiredMembers = vipMembers.filter(
       (m) =>
-        m.status === 'APPROVED' &&
+        (m.status === 'APPROVED' || m.status === 'EXPIRED') &&
         typeof m.expiresAtMs === 'number' &&
         m.expiresAtMs > 0 &&
         nowMs >= m.expiresAtMs
@@ -5224,16 +5211,11 @@ export default function App() {
     expiredMembers.forEach((m) => {
       const lockKey = `owner_exp_${m.uid}_${m.expiresAtMs}`;
       if (vipExpireSweepLockRef.current.has(lockKey)) return;
+      if ((vipExpireRetryAtRef.current.get(lockKey) ?? 0) > nowMs) return;
       vipExpireSweepLockRef.current.add(lockKey);
 
       void (async () => {
         try {
-          await updateDoc(doc(db, 'vipMembers', m.uid), {
-            status: 'EXPIRED',
-            telegramWelcomeSentAt: deleteField(),
-            telegramInviteLink: deleteField(),
-            updatedAt: serverTimestamp(),
-          });
           const res = await dispatchTelegramPayload(
             {
               alertType: 'VIP_EXPIRED',
@@ -5257,14 +5239,30 @@ export default function App() {
             await updateDoc(doc(db, 'vipMembers', m.uid), {
               telegramUserId: res.resolvedTelegramUserId.slice(0, 32),
               updatedAt: serverTimestamp(),
-            }).catch(() => {});
+            });
           }
-          showToast(
-            res?.telegramKicked
-              ? `VIP expired for ${m.displayName} — removed from website & Telegram VIP channel`
-              : `VIP expired for ${m.displayName} — website access removed`
-          );
+          if (res?.telegramKicked) {
+            await updateDoc(doc(db, 'vipMembers', m.uid), {
+              status: 'EXPIRED',
+              telegramWelcomeSentAt: deleteField(),
+              telegramInviteLink: deleteField(),
+              updatedAt: serverTimestamp(),
+            });
+            vipExpireRetryAtRef.current.delete(lockKey);
+            showToast(
+              `VIP expired for ${m.displayName} — removed from website & Telegram VIP channel`
+            );
+          } else {
+            vipExpireRetryAtRef.current.set(lockKey, Date.now() + 60_000);
+            vipExpireSweepLockRef.current.delete(lockKey);
+            showToast(
+              `VIP expired for ${m.displayName} — website access is blocked; Telegram removal pending${
+                res?.vipTelegramError ? `: ${res.vipTelegramError}` : ''
+              }`
+            );
+          }
         } catch (err) {
+          vipExpireRetryAtRef.current.set(lockKey, Date.now() + 60_000);
           vipExpireSweepLockRef.current.delete(lockKey);
           console.warn('Auto VIP expiration sweep error:', err);
         }
@@ -5318,6 +5316,26 @@ export default function App() {
           },
           { silentWhenUnconfigured: true }
         );
+      }
+
+      const needsTelegramRemoval = Boolean(
+        member &&
+          (member.status === 'APPROVED' ||
+            member.telegramUserId ||
+            member.telegramInviteLink ||
+            member.telegramUsername)
+      );
+      if (needsTelegramRemoval && !kickedRes?.telegramKicked) {
+        await updateDoc(doc(db, 'vipMembers', uid), {
+          status: 'REVOKED',
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          `Website access revoked, but Telegram removal could not be confirmed${
+            kickedRes?.vipTelegramError ? `: ${kickedRes.vipTelegramError}` : ''
+          }. The record was kept so you can retry.`
+        );
+        return;
       }
 
       await deleteDoc(doc(db, 'vipMembers', uid));

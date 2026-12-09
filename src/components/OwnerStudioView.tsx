@@ -4073,7 +4073,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                 VIP Member Access Control &amp; Invite Codes
               </h2>
               <p className="text-xs text-[#8B97A8] mt-0.5">
-                Approve VIP members with timed or lifetime access, revoke access, or issue single-use VIP invite codes for instant self-unlock.
+                Approve timed or lifetime access and issue a one-use Telegram join link. Members must tap Join; reissuing attempts to lift a channel ban when their numeric Telegram ID is linked.
               </p>
             </div>
 
@@ -4450,7 +4450,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                       >
                                         {refreshingVipLinkUid === m.uid
                                           ? 'Refreshing...'
-                                          : 'New TG Link'}
+                                          : 'Reissue TG Access'}
                                       </button>
                                     )}
                                     <button

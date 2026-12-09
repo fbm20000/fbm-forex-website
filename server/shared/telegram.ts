@@ -726,8 +726,8 @@ async function sendPrivateVipWelcomeDm(options: {
     `Welcome ${mentionHtml} to the official <b>FBM FOREX VIP Channel</b>!`,
     `• <b>Membership Duration:</b> ${escapeHtml(daysText)}\n• <b>Access Expires:</b> ${escapeHtml(exactExpiryDate)}`,
     inviteLink
-      ? '👇 Tap below to enter the private <b>FBM FOREX VIP Channel</b> (personal 1-time link — the bot will approve you automatically):'
-      : 'Your VIP channel access is now active! Full trade entries, Stop Loss levels, and Take Profit targets are unlocked for you.',
+      ? '👇 Tap below, then confirm Join in Telegram to enter the private <b>FBM FOREX VIP Channel</b>. This personal link can be used once:'
+      : 'Your VIP access is approved, but a working channel invite could not be created. Please contact the owner for a new invite link.',
   ];
   const buttons: Array<Array<{ text: string; url: string }>> = [];
   if (inviteLink) {
@@ -2918,16 +2918,33 @@ export async function dispatchOwnerAlerts(options: {
         telegramStatus = tgChatId ? 'skipped' : 'not_configured';
 
         if (numericTgUid) {
-          await fetch(`${tgBase}/unbanChatMember`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: resolvedVipChatId,
-              user_id: numericTgUid,
-              only_if_banned: true,
-            }),
-            signal: AbortSignal.timeout(4500),
-          }).catch(() => null);
+          try {
+            const unbanRes = await fetch(`${tgBase}/unbanChatMember`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: resolvedVipChatId,
+                user_id: numericTgUid,
+                only_if_banned: true,
+              }),
+              signal: AbortSignal.timeout(4500),
+            });
+            const unbanJson = (await unbanRes.json().catch(() => ({}))) as {
+              ok?: boolean;
+              description?: string;
+            };
+            if (!unbanRes.ok || !unbanJson.ok) {
+              vipTelegramError = String(
+                unbanJson.description ||
+                  `Telegram could not lift this member's channel ban (HTTP ${unbanRes.status}).`
+              ).slice(0, 180);
+            }
+          } catch (err) {
+            vipTelegramError =
+              err instanceof Error
+                ? `Telegram could not lift this member's channel ban: ${err.message.slice(0, 130)}`
+                : "Telegram could not lift this member's channel ban.";
+          }
         }
 
         let joinRequestApprovedNow = false;
@@ -2946,16 +2963,18 @@ export async function dispatchOwnerAlerts(options: {
               ok?: boolean;
               description?: string;
             };
-            if (
-              (appRes.ok && appJson.ok) ||
-              (appJson.description &&
-                /USER_ALREADY_PARTICIPANT|HIDE_REQUESTER_MISSING/i.test(
-                  appJson.description
-                ))
-            ) {
+            if (appRes.ok && appJson.ok) {
               joinRequestApprovedNow = true;
-            } else if (appJson.description) {
-              vipTelegramError = String(appJson.description).slice(0, 180);
+            } else if (
+              appJson.description &&
+              !/USER_ALREADY_PARTICIPANT|HIDE_REQUESTER_MISSING/i.test(
+                appJson.description
+              )
+            ) {
+              const requestError = String(appJson.description).slice(0, 130);
+              vipTelegramError = vipTelegramError
+                ? `${vipTelegramError}; ${requestError}`.slice(0, 180)
+                : requestError;
             }
           } catch (err) {
             vipTelegramError =
@@ -2970,7 +2989,7 @@ export async function dispatchOwnerAlerts(options: {
           existingInviteLink.startsWith('https://t.me/')
         ) {
           generatedVipInviteLink = existingInviteLink;
-        } else if (!joinRequestApprovedNow) {
+        } else {
           try {
             const inviteResp = await fetch(`${tgBase}/createChatInviteLink`, {
               method: 'POST',
@@ -2978,6 +2997,7 @@ export async function dispatchOwnerAlerts(options: {
               body: JSON.stringify({
                 chat_id: resolvedVipChatId,
                 name: `VIP · ${memberDisplayName}`.slice(0, 32),
+                member_limit: 1,
               }),
               signal: AbortSignal.timeout(4500),
             });
@@ -2989,49 +3009,66 @@ export async function dispatchOwnerAlerts(options: {
             if (inviteResp.ok && inviteJson.ok && inviteJson.result?.invite_link) {
               generatedVipInviteLink = inviteJson.result.invite_link;
             } else {
-              const exportResp = await fetch(`${tgBase}/exportChatInviteLink`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  chat_id: resolvedVipChatId,
-                }),
-                signal: AbortSignal.timeout(4500),
-              });
-              const exportJson = (await exportResp.json().catch(() => ({}))) as {
-                ok?: boolean;
-                result?: string;
-                description?: string;
-              };
-              if (exportResp.ok && exportJson.ok && typeof exportJson.result === 'string') {
-                generatedVipInviteLink = exportJson.result;
-              } else {
-                const chatInfoResp = await fetch(`${tgBase}/getChat?chat_id=${encodeURIComponent(resolvedVipChatId)}`, {
-                  signal: AbortSignal.timeout(4000),
-                });
-                const chatInfoJson = (await chatInfoResp.json().catch(() => ({}))) as {
-                  ok?: boolean;
-                  result?: { invite_link?: string; username?: string };
-                };
-                if (chatInfoResp.ok && chatInfoJson.ok && chatInfoJson.result?.invite_link) {
-                  generatedVipInviteLink = chatInfoJson.result.invite_link;
-                } else if (chatInfoJson.result?.username) {
-                  generatedVipInviteLink = `https://t.me/${chatInfoJson.result.username.replace(/^@+/, '')}`;
-                } else {
-                  const rawVipChat = String(resolvedVipChatId);
-                  if (rawVipChat.startsWith('-100')) {
-                    const cleanId = rawVipChat.replace('-100', '');
-                    generatedVipInviteLink = `https://t.me/c/${cleanId}/1`;
-                  } else {
-                    generatedVipInviteLink = `https://t.me/joinchat/${resolvedVipChatId}`;
-                  }
-                }
-              }
+              const inviteError = String(
+                inviteJson.description ||
+                  `Telegram could not create a VIP invite (HTTP ${inviteResp.status}).`
+              ).slice(0, 180);
+              vipTelegramError = vipTelegramError
+                ? `${vipTelegramError}; ${inviteError}`.slice(0, 180)
+                : inviteError;
             }
           } catch (err) {
-            vipTelegramError =
+            const inviteError =
               err instanceof Error
-                ? err.message.slice(0, 180)
+                ? err.message.slice(0, 140)
                 : 'Unable to create VIP invite link';
+            vipTelegramError = vipTelegramError
+              ? `${vipTelegramError}; invite creation failed: ${inviteError}`.slice(
+                  0,
+                  180
+                )
+              : `Unable to create VIP invite link: ${inviteError}`;
+          }
+        }
+
+        if (
+          generatedVipInviteLink &&
+          existingInviteLink.startsWith('https://t.me/') &&
+          existingInviteLink !== generatedVipInviteLink
+        ) {
+          try {
+            const revokeResp = await fetch(`${tgBase}/revokeChatInviteLink`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: resolvedVipChatId,
+                invite_link: existingInviteLink,
+              }),
+              signal: AbortSignal.timeout(4500),
+            });
+            const revokeJson = (await revokeResp.json().catch(() => ({}))) as {
+              ok?: boolean;
+              description?: string;
+            };
+            if (!revokeResp.ok || !revokeJson.ok) {
+              const revokeError =
+                revokeJson.description ||
+                'Telegram could not revoke the previous invite.';
+              vipTelegramError = vipTelegramError
+                ? `${vipTelegramError}; ${revokeError}`.slice(0, 180)
+                : `Fresh invite created, but ${revokeError}`.slice(0, 180);
+            }
+          } catch (err) {
+            const revokeError =
+              err instanceof Error
+                ? err.message.slice(0, 130)
+                : 'Telegram could not revoke the previous invite.';
+            vipTelegramError = vipTelegramError
+              ? `${vipTelegramError}; previous invite revocation failed: ${revokeError}`.slice(
+                  0,
+                  180
+                )
+              : `Fresh invite created, but previous invite revocation failed: ${revokeError}`;
           }
         }
 
@@ -3043,20 +3080,17 @@ export async function dispatchOwnerAlerts(options: {
             username: cleanHandle || undefined,
             durationDays,
             expiresAtMs,
-            inviteLink:
-              generatedVipInviteLink ||
-              (existingInviteLink.startsWith('https://t.me/')
-                ? existingInviteLink
-                : undefined),
+            inviteLink: generatedVipInviteLink,
             tradesUrl,
           });
           if (dmRes.ok) {
             telegramWelcomeDmSent = true;
             vipTelegramStatus = 'sent';
-            vipTelegramError = undefined;
           } else {
             vipTelegramStatus = 'failed';
-            vipTelegramError = dmRes.error;
+            vipTelegramError = vipTelegramError
+              ? `${vipTelegramError}; ${dmRes.error}`.slice(0, 180)
+              : dmRes.error;
           }
         } else {
           vipTelegramStatus = 'skipped';
