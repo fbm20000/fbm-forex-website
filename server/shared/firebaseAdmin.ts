@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
@@ -9,6 +12,8 @@ import {
   hashTelegramLinkToken,
 } from './telegramLinkToken.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 interface FirebaseServiceAccountJson {
   project_id?: unknown;
   client_email?: unknown;
@@ -16,6 +21,35 @@ interface FirebaseServiceAccountJson {
 }
 
 let cachedFirestore: Firestore | null = null;
+
+function loadFirebaseDatabaseId(): string {
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', '..', 'firebase-applet-config.json'),
+    '/var/task/firebase-applet-config.json',
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+        firestoreDatabaseId?: unknown;
+      };
+      if (
+        typeof parsed.firestoreDatabaseId === 'string' &&
+        parsed.firestoreDatabaseId.trim()
+      ) {
+        return parsed.firestoreDatabaseId.trim();
+      }
+    } catch {
+    }
+  }
+
+  throw new Error(
+    'SERVER_MISCONFIGURED: Firebase Firestore database ID is missing from firebase-applet-config.json.'
+  );
+}
+
+export const FIREBASE_DATABASE_ID = loadFirebaseDatabaseId();
 
 function getServiceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
@@ -68,7 +102,7 @@ export function getFirebaseAdminFirestore(): Firestore {
       'fbm-telegram-link'
     );
   }
-  cachedFirestore = getFirestore(app);
+  cachedFirestore = getFirestore(app, FIREBASE_DATABASE_ID);
   return cachedFirestore;
 }
 
