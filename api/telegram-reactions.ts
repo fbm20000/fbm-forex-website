@@ -4,14 +4,18 @@ import {
   methodNotAllowedResponse,
 } from '../server/shared/http.js';
 import { getTelegramReactionsPayload } from '../server/shared/telegram.js';
+import { handleTelegramAuth } from '../server/shared/telegramAuth.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.searchParams.get('handler') === 'telegram-auth') {
+      return handleTelegramAuth(req);
+    }
     if (req.method !== 'GET') {
       return methodNotAllowedResponse(['GET']);
     }
 
-    const url = new URL(req.url);
     const forceRequested = url.searchParams.get('refresh') === '1';
     const isOwner = forceRequested
       ? await tryVerifyOwner(req.headers.get('authorization'))

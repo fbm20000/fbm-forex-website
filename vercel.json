@@ -11,6 +11,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/telegram-auth",
+      "destination": "/api/telegram-reactions?handler=telegram-auth"
+    },
+    {
       "source": "/api/signal-card.png",
       "destination": "/api/signal-card"
     },

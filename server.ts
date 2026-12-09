@@ -12,6 +12,7 @@ import {
   getSignalCardMeta,
 } from './src/utils/signalCardSvg.ts';
 import { getLiveQuotesPayload } from './server/shared/quotes.ts';
+import { handleTelegramAuth } from './server/shared/telegramAuth.ts';
 import {
   dispatchOwnerAlerts,
   getOwnerAlertConfigStatus,
@@ -795,6 +796,24 @@ async function startServer(): Promise<void> {
     const secretHeader = req.get('x-telegram-bot-api-secret-token');
     const result = await processTelegramWebhook(secretHeader, req.body);
     res.status(result.status).json(result.body);
+  });
+
+  app.all('/api/telegram-auth', async (req, res) => {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (typeof value === 'string') headers.set(name, value);
+    }
+    const requestUrl = new URL(req.originalUrl, `${req.protocol}://${req.get('host')}`);
+    const request = new Request(requestUrl, {
+      method: req.method,
+      headers,
+      ...(req.method === 'GET' || req.method === 'HEAD'
+        ? {}
+        : { body: JSON.stringify(req.body ?? {}) }),
+    });
+    const response = await handleTelegramAuth(request);
+    response.headers.forEach((value, name) => res.setHeader(name, value));
+    res.status(response.status).send(await response.text());
   });
 
   app.get('/api/telegram-reactions', async (req, res) => {
