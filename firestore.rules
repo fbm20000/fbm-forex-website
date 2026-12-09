@@ -31,6 +31,13 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function hasVerifiedTelegramIdentity(data, userId) {
+      return exists(/databases/$(database)/documents/telegramUserLinks/$(userId))
+        && ('telegramUserId' in data)
+        && data.telegramUserId is string
+        && get(/databases/$(database)/documents/telegramUserLinks/$(userId)).data.telegramUserId == data.telegramUserId;
+    }
+
     function isBootstrappedAdminEmail() {
       return isVerifiedUser() && request.auth.token.email == 'ma12mobright@gmail.com';
     }
@@ -210,7 +217,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'traderHandle', 'status', 'requestNote',
-          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId', 'telegramInviteLink', 'telegramWelcomeSentAt', 'createdAt', 'updatedAt'
+          'expiresAtMs', 'inviteCodeId', 'telegramUsername', 'telegramUserId', 'telegramInviteLink', 'telegramInviteLinkMode', 'telegramWelcomeSentAt', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
@@ -224,6 +231,7 @@ service cloud.firestore {
         && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 60))
         && (!('telegramUserId' in data) || (data.telegramUserId is string && data.telegramUserId.size() <= 32))
         && (!('telegramInviteLink' in data) || (data.telegramInviteLink is string && data.telegramInviteLink.size() <= 200))
+        && (!('telegramInviteLinkMode' in data) || data.telegramInviteLinkMode == 'JOIN_REQUEST')
         && (!('telegramWelcomeSentAt' in data) || (data.telegramWelcomeSentAt is number && data.telegramWelcomeSentAt >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -700,6 +708,15 @@ service cloud.firestore {
       }
     }
 
+    match /telegramUserLinks/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /telegramAccounts/{telegramUserId} {
+      allow read, write: if false;
+    }
+
     // 7. VIP Secret Payloads (Owner & Approved VIP Members Only)
     match /vipPayloads/{tradeId} {
       allow get: if (isAdmin() || isVipMember()) && isValidId(tradeId);
@@ -718,6 +735,10 @@ service cloud.firestore {
       allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidVipMember(incoming(), userId)
+        && hasVerifiedTelegramIdentity(incoming(), userId)
+        && !('telegramInviteLink' in incoming())
+        && !('telegramInviteLinkMode' in incoming())
+        && !('telegramWelcomeSentAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -735,6 +756,7 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().status == 'APPROVED'
             && isRedeemingValidInvite(incoming(), userId)
+            && hasVerifiedTelegramIdentity(incoming(), userId)
           )
           || (
             isOwner(userId)

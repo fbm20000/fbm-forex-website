@@ -63,7 +63,7 @@ interface SharedTradesViewProps {
   liveQuotes?: Record<string, LiveMarketQuote>;
   tradeTimelines?: Record<string, TradeTimelineEvent[]>;
   onSubscribeTimeline?: (tradeId: string) => () => void;
-  onRequestVipAccess: (telegramUsername?: string) => Promise<void>;
+  onRequestVipAccess: () => Promise<void>;
   onRedeemVipCode?: (code: string) => Promise<void>;
   onToggleSaveTrade?: (trade: SharedTrade) => Promise<void>;
   onSaveJournalEntry?: (

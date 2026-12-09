@@ -150,9 +150,19 @@ export interface VipMember {
   telegramUsername?: string;
   telegramUserId?: string;
   telegramInviteLink?: string;
+  telegramInviteLinkMode?: 'JOIN_REQUEST';
   telegramWelcomeSentAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface TelegramLinkedAccount {
+  telegramUserId: string;
+  username?: string;
+  firstName: string;
+  lastName?: string;
+  allowsWriteToPm: boolean;
+  linkedAtMs: number;
 }
 
 export interface VipInvite {

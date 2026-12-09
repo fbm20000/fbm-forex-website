@@ -272,13 +272,11 @@ interface OwnerStudioViewProps {
     uid: string,
     status: VipStatus,
     durationDays?: number,
-    telegramUserIdOverride?: string,
     telegramUsernameOverride?: string
   ) => Promise<void>;
   onUpdateVipTelegramInfo?: (
     uid: string,
-    telegramUsername: string,
-    telegramUserId: string
+    telegramUsername: string
   ) => Promise<void>;
   onRefreshVipInviteLink?: (uid: string) => Promise<void>;
   onDeleteVipMember: (uid: string) => Promise<void>;
@@ -602,7 +600,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [vipTgUserInputs, setVipTgUserInputs] = useState<Record<string, string>>(
     {}
   );
-  const [vipTgIdInputs, setVipTgIdInputs] = useState<Record<string, string>>({});
   const [editingVipTgUid, setEditingVipTgUid] = useState<string | null>(null);
   const [savingVipTgUid, setSavingVipTgUid] = useState<string | null>(null);
   const [refreshingVipLinkUid, setRefreshingVipLinkUid] = useState<string | null>(null);
@@ -4223,8 +4220,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                         const isEditingTg = editingVipTgUid === m.uid;
                         const tgUserVal =
                           vipTgUserInputs[m.uid] ?? m.telegramUsername ?? '';
-                        const tgIdVal =
-                          vipTgIdInputs[m.uid] ?? m.telegramUserId ?? '';
                         return (
                           <tr key={m.uid} className="hover:bg-[#121722]">
                             <td className="py-3 px-5 align-top">
@@ -4354,19 +4349,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                       placeholder="@telegram_user"
                                       className="w-28 bg-[#090C11] border border-[#243044] rounded px-2 py-1 text-[11px] font-mono text-white placeholder-[#6E7B8F] outline-none"
                                     />
-                                    <input
-                                      type="text"
-                                      maxLength={32}
-                                      value={tgIdVal}
-                                      onChange={(e) =>
-                                        setVipTgIdInputs((prev) => ({
-                                          ...prev,
-                                          [m.uid]: e.target.value.replace(/[^\d]/g, ''),
-                                        }))
-                                      }
-                                      placeholder="TG User ID"
-                                      className="w-24 bg-[#090C11] border border-[#243044] rounded px-2 py-1 text-[11px] font-mono text-white placeholder-[#6E7B8F] outline-none"
-                                    />
                                     {onUpdateVipTelegramInfo && (
                                       <button
                                         type="button"
@@ -4376,8 +4358,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                           try {
                                             await onUpdateVipTelegramInfo(
                                               m.uid,
-                                              tgUserVal,
-                                              tgIdVal
+                                              tgUserVal
                                             );
                                             setEditingVipTgUid(null);
                                           } finally {
@@ -4422,7 +4403,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                           m.uid,
                                           'APPROVED',
                                           selectedDays,
-                                          tgIdVal || undefined,
                                           tgUserVal || undefined
                                         )
                                       }
@@ -4460,7 +4440,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                           m.uid,
                                           'REVOKED',
                                           undefined,
-                                          tgIdVal || undefined,
                                           tgUserVal || undefined
                                         )
                                       }

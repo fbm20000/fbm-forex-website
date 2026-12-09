@@ -55,6 +55,7 @@ import { AuthModal } from './components/AuthModal';
 import { AlertPreferencesModal } from './components/AlertPreferencesModal';
 import type { StudioTab } from './components/OwnerStudioView';
 import { INITIAL_SOCIALS } from './data/marketSeed';
+import type { TelegramLinkedAccount } from './types/trading';
 
 const ShareTradeModal = lazy(() =>
   import('./components/ShareTradeModal').then((m) => ({
@@ -209,9 +210,14 @@ export default function App() {
   const [telegramBotUsername, setTelegramBotUsername] = useState<string | null>(
     null
   );
+  const [telegramAccount, setTelegramAccount] =
+    useState<TelegramLinkedAccount | null>(null);
+  const [telegramLinkLoading, setTelegramLinkLoading] = useState(false);
+  const [telegramLinkError, setTelegramLinkError] = useState<string | null>(
+    null
+  );
   const vipExpireSweepLockRef = useRef<Set<string>>(new Set());
   const vipExpireRetryAtRef = useRef<Map<string, number>>(new Map());
-  const syncedTgMemberIdsRef = useRef<Set<string>>(new Set());
   const delayedWelcomeLockRef = useRef<Set<string>>(new Set());
 
   const [likedTradeIds, setLikedTradeIds] = useState<Set<string>>(new Set());
@@ -587,6 +593,8 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setTelegramAccount(null);
+      setTelegramLinkError(null);
       checkedTradeLikesRef.current.clear();
       checkedPostLikesRef.current.clear();
       if (!user) {
@@ -687,6 +695,55 @@ export default function App() {
 
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!firebaseUser) {
+      setTelegramAccount(null);
+      setTelegramLinkError(null);
+      setTelegramLinkLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setTelegramAccount(null);
+    setTelegramLinkError(null);
+    setTelegramLinkLoading(true);
+    void firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch('/api/telegram-auth', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      )
+      .then(async (response) => {
+        const result = (await response.json()) as {
+          account?: TelegramLinkedAccount | null;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new Error(result.error || 'Unable to load Telegram connection.');
+        }
+        if (active) setTelegramAccount(result.account ?? null);
+      })
+      .catch((err) => {
+        if (active) {
+          setTelegramLinkError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load Telegram connection.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setTelegramLinkLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser]);
 
   // 2. Public Real-Time Shared Trades Listener
   useEffect(() => {
@@ -1563,6 +1620,10 @@ export default function App() {
               typeof data.telegramInviteLink === 'string'
                 ? data.telegramInviteLink
                 : undefined,
+            telegramInviteLinkMode:
+              data.telegramInviteLinkMode === 'JOIN_REQUEST'
+                ? 'JOIN_REQUEST'
+                : undefined,
             telegramWelcomeSentAt:
               typeof data.telegramWelcomeSentAt === 'number'
                 ? data.telegramWelcomeSentAt
@@ -1875,21 +1936,22 @@ export default function App() {
             return false;
           });
           if (matchedMember) {
-            const syncKey = `${matchedMember.uid}:${tgIdStr}`;
-            const needsUserIdSync =
-              matchedMember.telegramUserId !== tgIdStr &&
-              !syncedTgMemberIdsRef.current.has(syncKey);
+            const isLinkedTelegramAccount =
+              Boolean(matchedMember.telegramUserId) &&
+              matchedMember.telegramUserId === tgIdStr;
             const needsServerDmSync =
+              isLinkedTelegramAccount &&
               typeof rec.welcomeDmSentAt === 'number' &&
               rec.welcomeDmSentAt > 0 &&
               !matchedMember.telegramWelcomeSentAt;
 
-            if (needsUserIdSync || needsServerDmSync) {
-              if (needsUserIdSync) syncedTgMemberIdsRef.current.add(syncKey);
+            if (
+              needsServerDmSync ||
+              (isLinkedTelegramAccount &&
+                !matchedMember.telegramUsername &&
+                cleanRecUsername)
+            ) {
               void updateDoc(doc(db, 'vipMembers', matchedMember.uid), {
-                ...(needsUserIdSync
-                  ? { telegramUserId: tgIdStr.slice(0, 32) }
-                  : {}),
                 ...(needsServerDmSync
                   ? { telegramWelcomeSentAt: rec.welcomeDmSentAt }
                   : {}),
@@ -1897,8 +1959,12 @@ export default function App() {
                   ? { telegramUsername: `@${cleanRecUsername}`.slice(0, 60) }
                   : {}),
                 updatedAt: serverTimestamp(),
-              }).catch(() => {
-                if (needsUserIdSync) syncedTgMemberIdsRef.current.delete(syncKey);
+              }).catch((err) => {
+                handleFirestoreError(
+                  err,
+                  OperationType.UPDATE,
+                  `vipMembers/${matchedMember.uid}`
+                );
               });
             }
 
@@ -1913,9 +1979,12 @@ export default function App() {
               matchedMember.status === 'APPROVED' && !isExpiredMember;
 
             const shouldApproveJoinReq =
-              isStillActiveVip && Boolean(rec.pendingJoinRequest);
+              isStillActiveVip &&
+              isLinkedTelegramAccount &&
+              Boolean(rec.pendingJoinRequest);
             const shouldSendDelayedDm =
               isStillActiveVip &&
+              isLinkedTelegramAccount &&
               !matchedMember.telegramWelcomeSentAt &&
               !rec.welcomeDmSentAt;
             const actionLockKey = shouldApproveJoinReq
@@ -1975,6 +2044,7 @@ export default function App() {
                       ...(res.telegramInviteLink && !matchedMember.telegramInviteLink
                         ? {
                             telegramInviteLink: res.telegramInviteLink.slice(0, 200),
+                            telegramInviteLinkMode: 'JOIN_REQUEST',
                           }
                         : {}),
                       updatedAt: serverTimestamp(),
@@ -1987,6 +2057,7 @@ export default function App() {
                 });
             } else if (
               (matchedMember.status === 'REVOKED' || isExpiredMember) &&
+              isLinkedTelegramAccount &&
               rec.pendingJoinRequest &&
               dispatchTelegramPayloadRef.current
             ) {
@@ -2516,9 +2587,14 @@ export default function App() {
     }
   };
 
-  const handleRequestVipAccess = async (rawTelegramUsername?: string) => {
+  const handleRequestVipAccess = async () => {
     if (!firebaseUser || !profile) {
       handleOpenAuth('signup');
+      return;
+    }
+    if (!telegramAccount) {
+      showToast('Connect your Telegram account before requesting VIP access.');
+      handleOpenAuth('login');
       return;
     }
     if (!firebaseUser.emailVerified || !firebaseUser.email) {
@@ -2536,11 +2612,6 @@ export default function App() {
       return;
     }
 
-    const cleanTgHandle = (rawTelegramUsername ?? '')
-      .trim()
-      .replace(/^@+/, '')
-      .slice(0, 58);
-
     const path = `vipMembers/${firebaseUser.uid}`;
     try {
       await setDoc(doc(db, 'vipMembers', firebaseUser.uid), {
@@ -2548,8 +2619,9 @@ export default function App() {
         email: firebaseUser.email.slice(0, 160),
         displayName: profile.displayName.slice(0, 60),
         traderHandle: profile.traderHandle.slice(0, 40),
-        ...(cleanTgHandle
-          ? { telegramUsername: `@${cleanTgHandle}`.slice(0, 60) }
+        telegramUserId: telegramAccount.telegramUserId,
+        ...(telegramAccount.username
+          ? { telegramUsername: `@${telegramAccount.username}`.slice(0, 60) }
           : {}),
         status: 'PENDING',
         createdAt: serverTimestamp(),
@@ -2565,6 +2637,9 @@ export default function App() {
     if (!firebaseUser || !profile) {
       handleOpenAuth('signup');
       throw new Error('Sign in with Google first to redeem a VIP invite code.');
+    }
+    if (!telegramAccount) {
+      throw new Error('Connect your Telegram account before redeeming a VIP code.');
     }
     if (!firebaseUser.emailVerified || !firebaseUser.email) {
       throw new Error('A verified email account is required to redeem a VIP code.');
@@ -2615,7 +2690,12 @@ export default function App() {
         status: 'APPROVED',
         expiresAtMs,
         inviteCodeId: cleanCode,
+        telegramUserId: telegramAccount.telegramUserId,
+        ...(telegramAccount.username
+          ? { telegramUsername: `@${telegramAccount.username}`.slice(0, 60) }
+          : { telegramUsername: deleteField() }),
         telegramInviteLink: deleteField(),
+        telegramInviteLinkMode: deleteField(),
         telegramWelcomeSentAt: deleteField(),
         updatedAt: serverTimestamp(),
       });
@@ -2628,6 +2708,10 @@ export default function App() {
         status: 'APPROVED',
         expiresAtMs,
         inviteCodeId: cleanCode,
+        telegramUserId: telegramAccount.telegramUserId,
+        ...(telegramAccount.username
+          ? { telegramUsername: `@${telegramAccount.username}`.slice(0, 60) }
+          : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -4957,17 +5041,14 @@ export default function App() {
   // Owner-only VIP Member management handlers
   const handleUpdateVipTelegramInfo = async (
     uid: string,
-    telegramUsername: string,
-    telegramUserId: string
+    telegramUsername: string
   ) => {
     if (!isAdmin) return;
     const path = `vipMembers/${uid}`;
     const cleanUser = telegramUsername.trim().replace(/^@+/, '').slice(0, 58);
-    const cleanId = telegramUserId.trim().replace(/[^\d]/g, '').slice(0, 32);
     try {
       await updateDoc(doc(db, 'vipMembers', uid), {
         telegramUsername: cleanUser ? `@${cleanUser}`.slice(0, 60) : '',
-        telegramUserId: cleanId,
         updatedAt: serverTimestamp(),
       });
       showToast('Saved VIP member Telegram details');
@@ -4980,7 +5061,6 @@ export default function App() {
     uid: string,
     status: VipStatus,
     durationDays?: number,
-    telegramUserIdOverride?: string,
     telegramUsernameOverride?: string
   ) => {
     if (!isAdmin) return;
@@ -4995,11 +5075,7 @@ export default function App() {
       .replace(/^@+/, '')
       .slice(0, 58);
     const formattedTgUser = cleanTgUser ? `@${cleanTgUser}`.slice(0, 60) : undefined;
-    const cleanTgId = (
-      telegramUserIdOverride ??
-      member?.telegramUserId ??
-      ''
-    )
+    const cleanTgId = (member?.telegramUserId ?? '')
       .trim()
       .replace(/[^\d]/g, '')
       .slice(0, 32);
@@ -5047,16 +5123,14 @@ export default function App() {
 
         if (
           res &&
-          (res.telegramInviteLink ||
-            res.resolvedTelegramUserId ||
-            res.telegramWelcomeDmSent)
+          (res.telegramInviteLink || res.telegramWelcomeDmSent)
         ) {
           await updateDoc(doc(db, 'vipMembers', uid), {
             ...(res.telegramInviteLink
-              ? { telegramInviteLink: res.telegramInviteLink.slice(0, 200) }
-              : {}),
-            ...(res.resolvedTelegramUserId
-              ? { telegramUserId: res.resolvedTelegramUserId.slice(0, 32) }
+              ? {
+                  telegramInviteLink: res.telegramInviteLink.slice(0, 200),
+                  telegramInviteLinkMode: 'JOIN_REQUEST',
+                }
               : {}),
             ...(res.telegramWelcomeDmSent
               ? { telegramWelcomeSentAt: Date.now() }
@@ -5105,16 +5179,7 @@ export default function App() {
           await updateDoc(doc(db, 'vipMembers', uid), {
             telegramWelcomeSentAt: deleteField(),
             telegramInviteLink: deleteField(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        if (
-          res?.resolvedTelegramUserId &&
-          res.resolvedTelegramUserId !== cleanTgId
-        ) {
-          await updateDoc(doc(db, 'vipMembers', uid), {
-            telegramUserId: res.resolvedTelegramUserId.slice(0, 32),
+            telegramInviteLinkMode: deleteField(),
             updatedAt: serverTimestamp(),
           });
         }
@@ -5169,9 +5234,7 @@ export default function App() {
       if (res?.telegramInviteLink) {
         await updateDoc(doc(db, 'vipMembers', uid), {
           telegramInviteLink: res.telegramInviteLink.slice(0, 200),
-          ...(res.resolvedTelegramUserId
-            ? { telegramUserId: res.resolvedTelegramUserId.slice(0, 32) }
-            : {}),
+          telegramInviteLinkMode: 'JOIN_REQUEST',
           ...(res.telegramWelcomeDmSent
             ? { telegramWelcomeSentAt: Date.now() }
             : {}),
@@ -5235,17 +5298,12 @@ export default function App() {
             },
             { silentWhenUnconfigured: true }
           );
-          if (res?.resolvedTelegramUserId && !m.telegramUserId) {
-            await updateDoc(doc(db, 'vipMembers', m.uid), {
-              telegramUserId: res.resolvedTelegramUserId.slice(0, 32),
-              updatedAt: serverTimestamp(),
-            });
-          }
           if (res?.telegramKicked) {
             await updateDoc(doc(db, 'vipMembers', m.uid), {
               status: 'EXPIRED',
               telegramWelcomeSentAt: deleteField(),
               telegramInviteLink: deleteField(),
+              telegramInviteLinkMode: deleteField(),
               updatedAt: serverTimestamp(),
             });
             vipExpireRetryAtRef.current.delete(lockKey);
@@ -6753,15 +6811,17 @@ export default function App() {
         isOpen={authModalOpen}
         initialMode={authModalMode}
         currentUserEmail={firebaseUser?.email ?? null}
+        firebaseUser={firebaseUser}
         isAdmin={isAdmin}
         profile={profile}
         vipStatus={vipStatus}
         vipExpiresAtMs={vipExpiresAtMs}
         vipInviteLink={vipInviteLink}
-        vipTelegramUsername={vipTelegramUsername}
         vipWelcomeSentAt={vipWelcomeSentAt}
         telegramBotUsername={telegramBotUsername}
-        currentUserUid={firebaseUser?.uid ?? null}
+        telegramAccount={telegramAccount}
+        telegramLinkLoading={telegramLinkLoading}
+        telegramLinkError={telegramLinkError}
         nowMs={nowMs}
         authLoading={authLoading}
         authError={authError}
@@ -6769,6 +6829,11 @@ export default function App() {
         onGoogleSignIn={handleGoogleSignIn}
         onUpdateHandle={handleUpdateHandle}
         onRequestVipAccess={handleRequestVipAccess}
+        onTelegramLinked={(account) => {
+          setTelegramAccount(account);
+          setTelegramLinkError(null);
+          showToast('Telegram account connected successfully.');
+        }}
         onRedeemVipCode={handleRedeemVipCode}
         onOpenJournal={handleOpenJournal}
         onSignOut={handleSignOut}

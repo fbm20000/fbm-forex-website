@@ -11,6 +11,15 @@ import {
 import type { VerifiedFirebaseUser } from './auth.js';
 import { OWNER_EMAIL } from './auth.js';
 import {
+  canApproveVipJoinRequest,
+  getVerifiedVipMember,
+  getVipMemberForJoinRequest,
+  isReusableVipJoinRequestLink,
+  markVipWelcomeSent,
+  saveVipJoinRequestLink,
+} from './firebaseAdmin.js';
+import type { VerifiedVipMember } from './firebaseAdmin.js';
+import {
   renderOutcomeCardPngBuffer,
   renderSignalCardPngBuffer,
   resolveStaticTradeAsset,
@@ -801,7 +810,6 @@ async function captureTelegramMembershipUpdate(
       if (regMatch) {
         upsertVipRegistryEntry({
           uid: regMatch.uid,
-          userId: user.id,
           username: user.username,
         });
       }
@@ -837,46 +845,50 @@ async function captureTelegramMembershipUpdate(
       username: reqUsername,
       userId: reqUserId,
     });
+    const vipMember = reqInviteLink
+      ? await getVipMemberForJoinRequest(reqInviteLink)
+      : null;
 
     let approvedNow = false;
-    let welcomeSentNowAt: number | undefined;
+    let declinedNow = false;
+    let welcomeSentNowAt = vipMember?.telegramWelcomeSentAt;
     const tgBase = tgToken
       ? `https://api.telegram.org/bot${encodeURIComponent(tgToken)}`
       : '';
     const configuredVipChat = process.env.TELEGRAM_VIP_CHAT_ID?.trim() || '';
     const isVipChannelReq =
-      !configuredVipChat ||
-      String(reqChatId) === vipNumericChatId ||
-      String(reqChatId) === configuredVipChat;
+      configuredVipChat
+        ? String(reqChatId) === vipNumericChatId ||
+          String(reqChatId) === configuredVipChat
+        : Boolean(vipMember || (reqInviteLink && regMatch));
+    const canApproveJoinRequest = canApproveVipJoinRequest(
+      vipMember,
+      String(reqUserId)
+    );
 
-    if (tgBase && isVipChannelReq && regMatch) {
-      const isExpired =
-        regMatch.status === 'EXPIRED' ||
-        (regMatch.status === 'APPROVED' &&
-          regMatch.expiresAtMs > 0 &&
-          Date.now() >= regMatch.expiresAtMs);
-
-      if (regMatch.status === 'APPROVED' && !isExpired) {
-        const cleanReqUsername = reqUsername
-          ? reqUsername.trim().replace(/^@+/, '').toLowerCase()
-          : '';
-        const isDifferentBoundUser =
-          Boolean(regMatch.userId && regMatch.userId !== reqUserId) &&
-          Boolean(
-            !regMatch.username || cleanReqUsername !== regMatch.username
+    if (tgBase && isVipChannelReq) {
+      if (!canApproveJoinRequest) {
+        try {
+          const declineRes = await fetch(
+            `${tgBase}/declineChatJoinRequest`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: reqChatId,
+                user_id: reqUserId,
+              }),
+              signal: AbortSignal.timeout(4500),
+            }
           );
-        if (isDifferentBoundUser) {
-          await fetch(`${tgBase}/declineChatJoinRequest`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: reqChatId,
-              user_id: reqUserId,
-            }),
-            signal: AbortSignal.timeout(4500),
-          }).catch(() => null);
-          return;
+          const declineJson = (await declineRes.json().catch(() => ({}))) as {
+            ok?: boolean;
+          };
+          declinedNow = declineRes.ok && declineJson.ok === true;
+        } catch {
+          declinedNow = false;
         }
+      } else if (vipMember) {
         try {
           await fetch(`${tgBase}/unbanChatMember`, {
             method: 'POST',
@@ -910,41 +922,46 @@ async function captureTelegramMembershipUpdate(
               ))
           ) {
             approvedNow = true;
-            if (!regMatch.welcomeDmSentAt) {
+            if (!vipMember.telegramWelcomeSentAt) {
+              const expiresAtMs = vipMember.expiresAtMs ?? 0;
+              const durationDays =
+                expiresAtMs > 0
+                  ? Math.max(
+                      0,
+                      Math.ceil((expiresAtMs - Date.now()) / 86_400_000)
+                    )
+                  : 0;
               const dmRes = await sendPrivateVipWelcomeDm({
                 tgBase,
                 targetChatId: reqUserChatId,
-                displayName:
-                  regMatch.displayName || cjr.from.first_name || 'VIP Member',
-                username: reqUsername || regMatch.username,
-                durationDays: regMatch.durationDays,
-                expiresAtMs: regMatch.expiresAtMs,
-                inviteLink: reqInviteLink || regMatch.inviteLink,
+                displayName: vipMember.displayName || 'VIP Member',
+                username: reqUsername || vipMember.telegramUsername,
+                durationDays,
+                expiresAtMs,
+                inviteLink: reqInviteLink,
               });
               if (dmRes.ok) {
                 welcomeSentNowAt = Date.now();
+                await markVipWelcomeSent(
+                  vipMember.uid,
+                  vipMember.telegramUserId,
+                  welcomeSentNowAt
+                );
               }
             }
             upsertVipRegistryEntry({
-              uid: regMatch.uid,
+              uid: vipMember.uid,
+              displayName: vipMember.displayName,
               userId: reqUserId,
               username: reqUsername,
-              welcomeDmSentAt: welcomeSentNowAt ?? regMatch.welcomeDmSentAt,
+              inviteLink: reqInviteLink,
+              expiresAtMs: vipMember.expiresAtMs ?? 0,
+              welcomeDmSentAt: welcomeSentNowAt ?? regMatch?.welcomeDmSentAt,
             });
           }
         } catch {
           // Will be retried by admin sync if transient error
         }
-      } else if (regMatch.status === 'REVOKED' || isExpired) {
-        await fetch(`${tgBase}/declineChatJoinRequest`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: reqChatId,
-            user_id: reqUserId,
-          }),
-          signal: AbortSignal.timeout(4500),
-        }).catch(() => null);
       }
     }
 
@@ -953,10 +970,10 @@ async function captureTelegramMembershipUpdate(
       userChatId: reqUserChatId,
       username: reqUsername,
       inviteLink: reqInviteLink,
-      memberUid: regMatch?.uid,
+      memberUid: vipMember?.uid ?? regMatch?.uid,
       chatId: reqChatId,
       joinedAt: Date.now(),
-      pendingJoinRequest: !approvedNow,
+      pendingJoinRequest: !approvedNow && !declinedNow,
       welcomeDmSentAt: welcomeSentNowAt,
     });
   }
@@ -993,7 +1010,6 @@ async function captureTelegramMembershipUpdate(
     if (memberUid) {
       upsertVipRegistryEntry({
         uid: memberUid,
-        userId: msg.from.id,
         username: msg.from.username || undefined,
       });
     }
@@ -2864,60 +2880,53 @@ export async function dispatchOwnerAlerts(options: {
       const memberUid = cleanStr(body.memberUid, 128);
       const memberDisplayName = cleanStr(body.displayName, 60) || 'VIP Member';
       const existingInviteLink = cleanStr(body.telegramInviteLink, 200);
-      const cleanHandle = cleanStr(body.telegramUsername, 60)
+      let verifiedVipMember: VerifiedVipMember | null = null;
+      try {
+        if (memberUid) verifiedVipMember = await getVerifiedVipMember(memberUid);
+      } catch {
+        vipTelegramError =
+          'Unable to verify the member’s linked Telegram account. Check Firebase Admin configuration.';
+      }
+      if (verifiedVipMember) {
+        resolvedVipTelegramUserId = verifiedVipMember.telegramUserId;
+      } else {
+        resolvedVipTelegramUserId = '';
+        vipTelegramError =
+          vipTelegramError ||
+          'This VIP member must connect a verified Telegram account before Telegram access can be managed.';
+      }
+      const cleanHandle = (verifiedVipMember?.telegramUsername || '')
+        .trim()
         .replace(/^@+/, '')
         .toLowerCase();
       const durationDays =
         typeof body.durationDays === 'number' && Number.isFinite(body.durationDays)
           ? Math.max(0, Math.round(body.durationDays))
           : 0;
-      const expiresAtMs =
-        typeof body.expiresAtMs === 'number' && Number.isFinite(body.expiresAtMs)
-          ? body.expiresAtMs
-          : 0;
-
-      if (!resolvedVipTelegramUserId && !telegramReactionWebhookActive) {
-        await pollTelegramReactions(true);
-      }
-
-      if (!resolvedVipTelegramUserId) {
-        const matched = recentVipJoinedMembers.find(
-          (m) =>
-            (memberUid && m.memberUid === memberUid) ||
-            (existingInviteLink && m.inviteLink === existingInviteLink) ||
-            (cleanHandle && m.username?.toLowerCase() === cleanHandle)
-        );
-        if (matched) {
-          resolvedVipTelegramUserId = String(matched.userId);
-        } else {
-          const matchedReg = findMatchingVipRegistryEntry({
-            memberUid,
-            inviteLink: existingInviteLink,
-            username: cleanHandle,
-          });
-          if (matchedReg?.userId) {
-            resolvedVipTelegramUserId = String(matchedReg.userId);
-          }
-        }
-      }
+      const expiresAtMs = verifiedVipMember?.expiresAtMs ?? 0;
+      const verifiedVipIsActive = Boolean(
+        verifiedVipMember?.status === 'APPROVED' &&
+          (!expiresAtMs || expiresAtMs === 0 || Date.now() < expiresAtMs)
+      );
 
       const matchedJoinedRec = recentVipJoinedMembers.find(
         (m) =>
-          (resolvedVipTelegramUserId &&
-            String(m.userId) === resolvedVipTelegramUserId) ||
-          (memberUid && m.memberUid === memberUid) ||
-          (existingInviteLink && m.inviteLink === existingInviteLink)
+          Boolean(resolvedVipTelegramUserId) &&
+          String(m.userId) === resolvedVipTelegramUserId
       );
 
-      const numericTgUid = /^\d+$/.test(resolvedVipTelegramUserId)
+      const parsedTelegramUserId = /^\d+$/.test(resolvedVipTelegramUserId)
         ? Number(resolvedVipTelegramUserId)
+        : NaN;
+      const numericTgUid = Number.isSafeInteger(parsedTelegramUserId)
+        ? parsedTelegramUserId
         : null;
       const targetDmChatId = matchedJoinedRec?.userChatId ?? numericTgUid;
 
       if (alertType === 'VIP_APPROVED') {
         telegramStatus = tgChatId ? 'skipped' : 'not_configured';
 
-        if (numericTgUid) {
+        if (numericTgUid && verifiedVipIsActive) {
           try {
             const unbanRes = await fetch(`${tgBase}/unbanChatMember`, {
               method: 'POST',
@@ -2991,7 +3000,11 @@ export async function dispatchOwnerAlerts(options: {
         }
 
         let joinRequestApprovedNow = false;
-        if (numericTgUid && body.approveJoinRequest === true) {
+        if (
+          numericTgUid &&
+          verifiedVipIsActive &&
+          body.approveJoinRequest === true
+        ) {
           try {
             const appRes = await fetch(`${tgBase}/approveChatJoinRequest`, {
               method: 'POST',
@@ -3027,20 +3040,38 @@ export async function dispatchOwnerAlerts(options: {
           }
         }
 
+        let canReuseInviteLink = false;
         if (
+          numericTgUid &&
+          verifiedVipMember &&
+          verifiedVipIsActive &&
           body.reuseInviteLink === true &&
           existingInviteLink.startsWith('https://t.me/')
         ) {
+          try {
+            canReuseInviteLink = await isReusableVipJoinRequestLink(
+              memberUid,
+              verifiedVipMember.telegramUserId,
+              existingInviteLink
+            );
+          } catch {
+            canReuseInviteLink = false;
+          }
+        }
+
+        if (canReuseInviteLink) {
           generatedVipInviteLink = existingInviteLink;
-        } else {
+        } else if (numericTgUid && verifiedVipMember && verifiedVipIsActive) {
           try {
             const inviteParams: {
               chat_id: string;
               name: string;
               expire_date?: number;
+              creates_join_request: boolean;
             } = {
               chat_id: resolvedVipChatId,
               name: `VIP · ${memberDisplayName}`.slice(0, 32),
+              creates_join_request: true,
             };
             const maxInviteLifetimeMs = 366 * 24 * 60 * 60 * 1000;
             if (
@@ -3082,6 +3113,36 @@ export async function dispatchOwnerAlerts(options: {
                   180
                 )
               : `Unable to create VIP invite link: ${inviteError}`;
+          }
+        } else {
+          vipTelegramStatus = 'failed';
+          vipTelegramError =
+            vipTelegramError ||
+            'An active VIP membership with a verified Telegram account is required to create an invite.';
+        }
+
+        if (generatedVipInviteLink && verifiedVipMember && numericTgUid) {
+          try {
+            await saveVipJoinRequestLink(
+              memberUid,
+              verifiedVipMember.telegramUserId,
+              generatedVipInviteLink
+            );
+          } catch {
+            const unsafeInviteLink = generatedVipInviteLink;
+            generatedVipInviteLink = undefined;
+            vipTelegramStatus = 'failed';
+            vipTelegramError =
+              'The Telegram invite could not be securely saved. Reissue it after checking the Firebase service-account configuration.';
+            await fetch(`${tgBase}/revokeChatInviteLink`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: resolvedVipChatId,
+                invite_link: unsafeInviteLink,
+              }),
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null);
           }
         }
 
@@ -3126,7 +3187,7 @@ export async function dispatchOwnerAlerts(options: {
           }
         }
 
-        if (targetDmChatId) {
+        if (targetDmChatId && generatedVipInviteLink && verifiedVipIsActive) {
           const dmRes = await sendPrivateVipWelcomeDm({
             tgBase,
             targetChatId: targetDmChatId,
@@ -3146,11 +3207,11 @@ export async function dispatchOwnerAlerts(options: {
               ? `${vipTelegramError}; ${dmRes.error}`.slice(0, 180)
               : dmRes.error;
           }
-        } else {
+        } else if (vipTelegramStatus !== 'failed') {
           vipTelegramStatus = 'skipped';
         }
 
-        if (memberUid) {
+        if (memberUid && verifiedVipMember && verifiedVipIsActive) {
           upsertVipRegistryEntry({
             uid: memberUid,
             displayName: memberDisplayName,

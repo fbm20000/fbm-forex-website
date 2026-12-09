@@ -11,7 +11,13 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { UserProfile, VipStatus } from '../types/trading';
+import type { User as FirebaseUser } from 'firebase/auth';
+import type {
+  TelegramLinkedAccount,
+  UserProfile,
+  VipStatus,
+} from '../types/trading';
+import { TelegramLoginButton } from './TelegramLoginButton';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -19,20 +25,23 @@ interface AuthModalProps {
   currentUserEmail: string | null;
   isAdmin: boolean;
   profile: UserProfile | null;
+  firebaseUser: FirebaseUser | null;
   vipStatus: VipStatus | null;
   vipExpiresAtMs?: number | null;
   vipInviteLink?: string | null;
-  vipTelegramUsername?: string | null;
   vipWelcomeSentAt?: number | null;
   telegramBotUsername?: string | null;
-  currentUserUid?: string | null;
+  telegramAccount: TelegramLinkedAccount | null;
+  telegramLinkLoading: boolean;
+  telegramLinkError: string | null;
   nowMs?: number;
   authLoading: boolean;
   authError: string | null;
   onClose: () => void;
   onGoogleSignIn: () => Promise<void>;
   onUpdateHandle: (displayName: string, traderHandle: string) => Promise<void>;
-  onRequestVipAccess: (telegramUsername?: string) => Promise<void>;
+  onRequestVipAccess: () => Promise<void>;
+  onTelegramLinked: (account: TelegramLinkedAccount) => void;
   onRedeemVipCode: (code: string) => Promise<void>;
   onOpenJournal?: () => void;
   onSignOut: () => Promise<void>;
@@ -44,13 +53,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   currentUserEmail,
   isAdmin,
   profile,
+  firebaseUser,
   vipStatus,
   vipExpiresAtMs = null,
   vipInviteLink = null,
-  vipTelegramUsername = null,
   vipWelcomeSentAt = null,
   telegramBotUsername = null,
-  currentUserUid = null,
+  telegramAccount,
+  telegramLinkLoading,
+  telegramLinkError,
   nowMs,
   authLoading,
   authError,
@@ -58,6 +69,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onGoogleSignIn,
   onUpdateHandle,
   onRequestVipAccess,
+  onTelegramLinked,
   onRedeemVipCode,
   onOpenJournal,
   onSignOut,
@@ -65,9 +77,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [displayName, setDisplayName] = useState(profile?.displayName ?? '');
   const [traderHandle, setTraderHandle] = useState(profile?.traderHandle ?? '');
-  const [telegramUsernameInput, setTelegramUsernameInput] = useState(
-    vipTelegramUsername ?? ''
-  );
   const [inviteCode, setInviteCode] = useState('');
   const [redeemingCode, setRedeemingCode] = useState(false);
   const [requestingVip, setRequestingVip] = useState(false);
@@ -89,12 +98,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setTraderHandle(profile.traderHandle);
     }
   }, [profile]);
-
-  React.useEffect(() => {
-    if (vipTelegramUsername) {
-      setTelegramUsernameInput(vipTelegramUsername);
-    }
-  }, [vipTelegramUsername]);
 
   if (!isOpen) return null;
 
@@ -128,11 +131,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     ? 'Access Revoked'
     : 'Standard Free Account';
 
-  const connectBotUrl =
-    telegramBotUsername && currentUserUid
-      ? `https://t.me/${telegramBotUsername}?start=vip_${currentUserUid}`
-      : null;
-
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = displayName.trim();
@@ -162,10 +160,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleRequestVip = async () => {
+    if (!telegramAccount) {
+      setVipFeedback({
+        type: 'err',
+        text: 'Connect your Telegram account before requesting VIP access.',
+      });
+      return;
+    }
     setVipFeedback(null);
     setRequestingVip(true);
     try {
-      await onRequestVipAccess(telegramUsernameInput);
+      await onRequestVipAccess();
       setVipFeedback({
         type: 'ok',
         text:
@@ -329,6 +334,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </span>
               </div>
 
+              {!isAdmin && currentUserEmail && (
+                <div className="space-y-2 border-t border-[#1E2532] pt-3">
+                  <p className="text-[11px] font-semibold text-white">
+                    Telegram account
+                  </p>
+                  {telegramLinkLoading ? (
+                    <p className="text-[11px] text-[#A8B4C4]" role="status">
+                      Checking your Telegram connection...
+                    </p>
+                  ) : telegramAccount ? (
+                    <p className="text-[11px] text-[#10B981]">
+                      Connected
+                      {telegramAccount.username
+                        ? ` as @${telegramAccount.username}`
+                        : ` (ID ${telegramAccount.telegramUserId})`}
+                    </p>
+                  ) : (
+                    <TelegramLoginButton
+                      botUsername={telegramBotUsername}
+                      firebaseUser={firebaseUser}
+                      onLinked={onTelegramLinked}
+                    />
+                  )}
+                  {telegramLinkError && !telegramAccount && (
+                    <p className="text-[11px] leading-relaxed text-[#F59E0B]">
+                      {telegramLinkError}
+                    </p>
+                  )}
+                </div>
+              )}
+
               {!isAdmin && isVipActive && (
                 <div className="space-y-2 pt-0.5">
                   <p className="text-[11px] leading-relaxed text-[#A8B4C4]">
@@ -361,29 +397,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <>
                   {!vipStatus && (
                     <div className="space-y-2">
-                      <div>
-                        <label className="block text-[11px] text-[#8B97A8] mb-1">
-                          Telegram @username (for VIP channel access)
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={60}
-                          value={telegramUsernameInput}
-                          onChange={(e) => setTelegramUsernameInput(e.target.value)}
-                          placeholder="@your_telegram_handle"
-                          className="w-full bg-[#090C11] border border-[#1E2532] focus:border-[#3B82F6] rounded px-2.5 py-1.5 text-xs font-mono text-white placeholder-[#6E7B8F] outline-none"
-                        />
-                      </div>
                       <button
                         type="button"
-                        disabled={requestingVip}
+                        disabled={requestingVip || !telegramAccount}
                         onClick={handleRequestVip}
-                        className="w-full py-2 px-3 text-xs font-semibold bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-60 text-[#090C11] rounded-md transition-colors cursor-pointer"
+                        className="w-full py-2 px-3 text-xs font-semibold bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-60 disabled:cursor-not-allowed text-[#090C11] rounded-md transition-colors cursor-pointer"
                       >
                         {requestingVip
                           ? 'Sending VIP Request...'
                           : 'Request VIP Access Approval'}
                       </button>
+                      {!telegramAccount && (
+                        <p className="text-[11px] text-[#A8B4C4]">
+                          Connect your Telegram account above to request VIP access.
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -527,7 +555,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <p className="text-xs leading-relaxed text-[#A8B4C4]">
               {mode === 'signup'
-                ? 'Register with Google in one click to save trades in your personal journal, join timed Live Q&A sessions, and redeem or request VIP access.'
+                ? 'Register with Google in one click to save trades in your personal journal, join timed Live Q&A sessions, and connect Telegram before requesting VIP access.'
                 : 'Sign in with Google to access your trading journal, VIP membership status, and Live Q&A chat history.'}
             </p>
 
