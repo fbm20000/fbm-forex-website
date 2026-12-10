@@ -37,7 +37,7 @@ export const SocialsView: React.FC<SocialsViewProps> = ({
   return (
     <section
       id="socials"
-      className="scroll-mt-16 border-b border-[#1E2532] bg-[#0B0F16]"
+      className="fbm-home-socials scroll-mt-16 border-b border-[#1E2532] bg-[#0B0F16]"
     >
       <div className="max-w-[1200px] mx-auto px-6 py-16 lg:py-20 space-y-12">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

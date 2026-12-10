@@ -201,8 +201,9 @@ export const SessionNewsStrip: React.FC<SessionNewsStripProps> = ({
 
   return (
     <section
+      id="market-calendar"
       aria-label="Session Killzones and Economic Calendar"
-      className="border-b border-[#1E2532] bg-[#0B0F16]"
+      className="fbm-home-calendar border-b border-[#1E2532] bg-[#0B0F16]"
     >
       <div className="max-w-[1200px] mx-auto px-6 py-8 space-y-6">
         {/* Session Killzone Row */}

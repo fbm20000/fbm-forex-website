@@ -426,12 +426,12 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
   return (
     <div
-      className="fbm-backdrop fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fbm-backdrop fbm-admin-dialog fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-trade-title"
     >
-      <div className="fbm-modal-panel w-full max-w-lg bg-[#0D1118] border border-[#253042] rounded-lg overflow-hidden max-h-[92vh] flex flex-col shadow-2xl">
+      <div className="fbm-modal-panel fbm-admin-dialog-panel w-full max-w-lg bg-[#0D1118] border border-[#253042] rounded-lg overflow-hidden max-h-[92vh] flex flex-col shadow-2xl">
         <div className="px-5 py-3.5 border-b border-[#1E2532] flex items-center justify-between shrink-0">
           <h2 id="share-trade-title" className="text-sm font-bold text-white">
             Share Trade Setup

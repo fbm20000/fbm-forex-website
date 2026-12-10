@@ -6,7 +6,7 @@ export const BrokerRecommendationBanner: React.FC = () => {
     <section
       id="broker"
       aria-label="Recommended Broker"
-      className="scroll-mt-16 border-b border-[#1E2532] bg-[#0B1018]"
+      className="fbm-home-broker scroll-mt-16 border-b border-[#1E2532] bg-[#0B1018]"
     >
       <div className="max-w-[1200px] mx-auto px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">

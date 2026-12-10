@@ -86,15 +86,18 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   const unreadCount = deskAlerts.filter((a) => !a.read).length;
 
   return (
-    <section id="top" className="border-b border-[#1E2532] bg-[#090C11]">
+    <section
+      id="top"
+      className="fbm-home-hero border-b border-[#1E2532] bg-[#090C11]"
+    >
       <div className="max-w-[1200px] mx-auto px-6 pt-12 pb-14 lg:pt-16 lg:pb-16 space-y-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#8B97A8]">
-                <span>London &amp; New York Sessions</span>
+              <div className="fbm-home-eyebrow flex flex-wrap items-center gap-2 text-xs text-[#8B97A8]">
+                <span>FBM FOREX / MARKET DESK</span>
                 <span aria-hidden="true">·</span>
-                <span>Majors, Crosses &amp; Gold</span>
+                <span>FX &amp; Metals</span>
                 {profile && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -235,27 +238,27 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             </div>
 
             <h1
-              className="font-bold text-white tracking-tight leading-[1.08] max-w-2xl"
+              className="fbm-home-title font-bold text-white tracking-tight leading-[1.08] max-w-2xl"
               style={{
-                fontSize: 'clamp(2.25rem, 4vw, 3.75rem)',
+                fontSize: 'clamp(2.7rem, 5vw, 4.65rem)',
                 textWrap: 'balance',
               }}
             >
-              Transparent Forex Trade Setups, Shared Daily.
+              Clear thinking. <span>Defined risk.</span> Transparent results.
             </h1>
 
-            <p className="text-base leading-relaxed text-[#A8B4C4] max-w-xl">
-              fbm forex publishes exact entry zones, stop-loss levels, and targets
-              before price moves. Create a free account to bookmark channels, log
-              your setups, and copy trade levels across devices.
+            <p className="fbm-home-intro text-base leading-relaxed text-[#A8B4C4] max-w-xl">
+              Review published forex and metals setups with explicit entry,
+              invalidation, and targets—then follow the recorded outcomes in
+              the public track record.
             </p>
 
-            <div className="pt-2 flex flex-wrap items-center gap-5">
+            <div className="fbm-home-hero-actions pt-2 flex flex-wrap items-center gap-5">
               <a
                 href="#trades"
                 className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold bg-[#3B82F6] hover:bg-[#2563EB] text-white rounded-md transition-colors whitespace-nowrap"
               >
-                Browse Shared Trades
+                Explore Trade Setups
                 <ArrowDownRight className="w-4 h-4" aria-hidden="true" />
               </a>
 
@@ -336,7 +339,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
+        <div className="fbm-home-metrics grid grid-cols-2 lg:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
           <div className="p-5">
             <div className="text-xs text-[#8B97A8]">Shared Setups</div>
             <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-white">

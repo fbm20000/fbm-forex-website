@@ -488,7 +488,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   return (
     <section
       id="trades"
-      className="scroll-mt-16 border-b border-[#1E2532] bg-[#090C11]"
+      className="fbm-home-trades scroll-mt-16 border-b border-[#1E2532] bg-[#090C11]"
     >
       <div className="max-w-[1200px] mx-auto px-6 py-16 lg:py-20 space-y-7">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -515,6 +515,28 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
             </button>
           )}
         </div>
+
+        {vipCount > 0 && (
+          <aside className="fbm-vip-feature">
+            <div className="fbm-vip-feature-copy">
+              <span className="fbm-vip-feature-kicker">PRIVATE MEMBERSHIP</span>
+              <h3>Access the private signal desk</h3>
+              <p>
+                Member setups include full trade levels and website access.
+                VIP membership is approved by the owner; locked setups show
+                your available account actions.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilter('VIP')}
+              className="fbm-vip-feature-action"
+            >
+              View VIP Setups
+              <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </aside>
+        )}
 
         {trades.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2532] pb-4">

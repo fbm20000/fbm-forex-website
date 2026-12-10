@@ -1,18 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  CalendarDays,
   ChevronDown,
   Eye,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
+  Share2,
   Sun,
   User,
   X,
 } from 'lucide-react';
 import { PwaInstallButton } from './PwaInstallButton';
-import { UserProfile } from '../types/trading';
+import type { UserProfile } from '../types/trading';
 
 interface TopBarProps {
   profile: UserProfile | null;
@@ -28,12 +35,29 @@ interface TopBarProps {
 }
 
 const NAV_LINKS = [
-  { href: '#trades', label: 'Shared Trades' },
-  { href: '#live-chat', label: 'Live Q&A' },
-  { href: '#strategy', label: 'Methodology' },
-  { href: '#track-record', label: 'Track Record' },
-  { href: '#socials', label: 'Socials' },
+  { href: '#top', label: 'Overview', icon: LayoutDashboard },
+  { href: '#trades', label: 'Shared Trades', icon: Activity },
+  { href: '#market-calendar', label: 'Market Calendar', icon: CalendarDays },
+  { href: '#live-chat', label: 'Live Q&A', icon: Share2 },
+  { href: '#strategy', label: 'Methodology', icon: BookOpen },
+  { href: '#track-record', label: 'Track Record', icon: BarChart3 },
+  { href: '#socials', label: 'Socials', icon: Share2 },
 ];
+
+const SUBSCRIBER_DASHBOARD_LINK = {
+  href: '#subscriber-dashboard',
+  label: 'Dashboard',
+  icon: LayoutDashboard,
+};
+
+function getActiveHref(): string {
+  const hash = window.location.hash;
+  return [SUBSCRIBER_DASHBOARD_LINK, ...NAV_LINKS].some(
+    (link) => link.href === hash
+  )
+    ? hash
+    : '#top';
+}
 
 export const TopBar: React.FC<TopBarProps> = ({
   profile,
@@ -49,11 +73,22 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeHref, setActiveHref] = useState(getActiveHref);
   const menuRef = useRef<HTMLDivElement>(null);
+  const navigationLinks = useMemo(
+    () =>
+      profile && !isAdmin
+        ? [SUBSCRIBER_DASHBOARD_LINK, ...NAV_LINKS]
+        : NAV_LINKS,
+    [profile, isAdmin]
+  );
+  const activePageTitle =
+    navigationLinks.find((link) => link.href === activeHref)?.label ?? 'Overview';
 
   useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+    const handleOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
     };
@@ -61,177 +96,294 @@ export const TopBar: React.FC<TopBarProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  return (
-    <header className="sticky top-0 z-40 h-16 border-b border-[#1E2532] bg-[#090C11]/90 backdrop-blur-md transition-colors duration-200">
-      <div className="max-w-[1200px] mx-auto h-full px-6 flex items-center justify-between gap-8">
-        {/* Zone 1: Wordmark */}
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      '--fbm-sidebar-width',
+      sidebarCollapsed ? '76px' : '256px'
+    );
+    return () => {
+      document.documentElement.style.removeProperty('--fbm-sidebar-width');
+    };
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const handleHashChange = () => setActiveHref(getActiveHref());
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (profile && !isAdmin && !window.location.hash) {
+      setActiveHref(SUBSCRIBER_DASHBOARD_LINK.href);
+    }
+  }, [profile, isAdmin]);
+
+  useEffect(() => {
+    if (viewMode !== 'public') return;
+    const updateActiveSection = () => {
+      const currentOffset = window.scrollY + 150;
+      let nextActiveHref = '#top';
+      for (const { href } of navigationLinks) {
+        const section = document.querySelector<HTMLElement>(href);
+        if (
+          section &&
+          section.getBoundingClientRect().top + window.scrollY <= currentOffset
+        ) {
+          nextActiveHref = href;
+        }
+      }
+      setActiveHref(nextActiveHref);
+    };
+    window.addEventListener('scroll', updateActiveSection, { passive: true });
+    updateActiveSection();
+    return () => window.removeEventListener('scroll', updateActiveSection);
+  }, [viewMode, navigationLinks]);
+
+  const handleHome = () => {
+    setMobileNavOpen(false);
+    setActiveHref('#top');
+    if (viewMode === 'owner') onSetViewMode('public');
+  };
+
+  const renderNavigation = (mobile = false) => (
+    <nav
+      aria-label={mobile ? 'Mobile primary navigation' : 'Primary navigation'}
+      className="fbm-sidebar-nav"
+    >
+      {!mobile && <p className="fbm-nav-heading">MARKETS</p>}
+      {navigationLinks.map(({ href, label, icon: Icon }) => (
         <a
-          href="#top"
+          key={href}
+          href={href}
+          aria-current={activeHref === href ? 'page' : undefined}
+          title={sidebarCollapsed && !mobile ? label : undefined}
+          onClick={() => {
+            setActiveHref(href);
+            if (mobile) setMobileNavOpen(false);
+          }}
+          className={`fbm-nav-link${activeHref === href ? ' is-active' : ''}`}
+        >
+          <Icon aria-hidden="true" className="fbm-nav-icon" />
+          <span className="fbm-nav-label">{label}</span>
+        </a>
+      ))}
+    </nav>
+  );
+
+  const renderWorkspaceLinks = (mobile = false) =>
+    isAdmin ? (
+      <div className="fbm-workspace-links">
+        {!mobile && <p className="fbm-nav-heading">WORKSPACE</p>}
+        <button
+          type="button"
           onClick={() => {
             setMobileNavOpen(false);
-            if (viewMode === 'owner') onSetViewMode('public');
+            onSetViewMode(viewMode === 'owner' ? 'public' : 'owner');
           }}
-          className="text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#3B82F6]"
+          className={`fbm-nav-link${viewMode === 'owner' ? ' is-active' : ''}`}
+          title={sidebarCollapsed && !mobile ? 'Owner Studio' : undefined}
         >
-          fbm forex
-        </a>
-
-        {/* Zone 2: Public Navigation OR Owner Mode Switcher */}
-        {isAdmin && viewMode === 'owner' ? (
-          <nav
-            aria-label="Workspace mode"
-            className="hidden md:flex items-center gap-2 bg-[#10141C] p-1 rounded-md border border-[#1E2532]"
+          {viewMode === 'owner' ? (
+            <Eye aria-hidden="true" className="fbm-nav-icon" />
+          ) : (
+            <LayoutDashboard aria-hidden="true" className="fbm-nav-icon" />
+          )}
+          <span className="fbm-nav-label">
+            {viewMode === 'owner' ? 'Public Website' : 'Owner Studio'}
+          </span>
+        </button>
+        {viewMode === 'owner' && (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              onOpenShareTrade();
+            }}
+            className="fbm-nav-link"
+            title={sidebarCollapsed && !mobile ? 'Publish Live Trade' : undefined}
           >
-            <button
-              type="button"
-              onClick={() => onSetViewMode('owner')}
-              className="px-3 py-1.5 text-xs font-semibold rounded text-white bg-[#1A2332] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Owner Studio
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetViewMode('public')}
-              className="px-3 py-1.5 text-xs font-medium rounded text-[#98A4B5] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Public Website
-            </button>
-          </nav>
-        ) : (
-          <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7"
-          >
-            {NAV_LINKS.map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                className="text-sm font-medium text-[#98A4B5] hover:text-white transition-colors whitespace-nowrap shrink-0 hover:underline underline-offset-8 decoration-[#3B82F6]"
-              >
-                {link.label}
-              </a>
-            ))}
-          </nav>
+            <Plus aria-hidden="true" className="fbm-nav-icon" />
+            <span className="fbm-nav-label">Publish Live Trade</span>
+          </button>
         )}
+      </div>
+    ) : null;
 
-        {/* Zone 3: Theme toggle + account control + mobile nav toggle */}
-        <div className="flex items-center gap-2 shrink-0" ref={menuRef}>
+  return (
+    <>
+      <aside
+        className="fbm-sidebar"
+        data-collapsed={sidebarCollapsed}
+        aria-label="Application sidebar"
+      >
+        <div className="fbm-sidebar-brand">
+          <a
+            href="#top"
+            onClick={handleHome}
+            className="fbm-brand-link"
+            aria-label="FBM Forex home"
+          >
+            <span className="fbm-brand-mark" aria-hidden="true">F</span>
+            <span className="fbm-brand-wordmark">fbm forex</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="fbm-sidebar-collapse"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen aria-hidden="true" />
+            ) : (
+              <PanelLeftClose aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        {viewMode === 'public' ? renderNavigation() : (
+          <div className="fbm-sidebar-owner">
+            <p className="fbm-nav-heading">OWNER WORKSPACE</p>
+            <div className="fbm-owner-current">
+              <LayoutDashboard aria-hidden="true" className="fbm-nav-icon" />
+              <span className="fbm-nav-label">Owner Studio</span>
+            </div>
+          </div>
+        )}
+        {renderWorkspaceLinks()}
+
+        <div className="fbm-sidebar-footer">
+          <span className="fbm-sidebar-footer-mark" aria-hidden="true" />
+          <span className="fbm-nav-label">
+            {profile ? `Signed in as @${profile.traderHandle}` : 'Public market desk'}
+          </span>
+        </div>
+      </aside>
+
+      <header className="fbm-topbar">
+        <div className="fbm-topbar-leading">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((open) => !open)}
+            aria-label={mobileNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileNavOpen}
+            className="fbm-mobile-menu-button"
+          >
+            {mobileNavOpen ? (
+              <X aria-hidden="true" />
+            ) : (
+              <Menu aria-hidden="true" />
+            )}
+          </button>
+          <a
+            href="#top"
+            onClick={handleHome}
+            className="fbm-mobile-wordmark"
+          >
+            <span className="fbm-brand-mark" aria-hidden="true">F</span>
+            <span>fbm forex</span>
+          </a>
+          <div className="fbm-page-heading" aria-live="polite">
+            <span>{viewMode === 'owner' ? 'Owner Studio' : activePageTitle}</span>
+            <span className="fbm-page-heading-caption">
+              {viewMode === 'owner' ? 'PRIVATE WORKSPACE' : 'CURRENCY MARKETS'}
+            </span>
+          </div>
+        </div>
+
+        <div className="fbm-topbar-actions" ref={menuRef}>
           <PwaInstallButton />
           <button
             type="button"
             onClick={onToggleTheme}
-            aria-label={
-              theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
-            }
-            title={
-              theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
-            }
-            className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#98A4B5] hover:text-white transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="fbm-icon-button"
           >
             {theme === 'dark' ? (
-              <Sun className="w-4 h-4 text-[#F59E0B]" aria-hidden="true" />
+              <Sun aria-hidden="true" />
             ) : (
-              <Moon className="w-4 h-4 text-[#3B82F6]" aria-hidden="true" />
+              <Moon aria-hidden="true" />
             )}
           </button>
 
           {!authReady ? (
-            <div className="w-24 h-8 bg-[#131924] rounded-md animate-pulse" />
+            <div className="fbm-account-skeleton" aria-label="Loading account" />
           ) : profile ? (
             <div className="relative">
               <button
                 type="button"
                 onClick={() => {
                   setMobileNavOpen(false);
-                  setMenuOpen((v) => !v);
+                  setMenuOpen((open) => !open);
                 }}
-                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-white bg-[#131924] hover:bg-[#1B2434] border border-[#243044] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-expanded={menuOpen}
+                className="fbm-account-button"
               >
-                <span className="max-w-[130px] truncate">
-                  @{profile.traderHandle}
+                <span className="fbm-account-avatar" aria-hidden="true">
+                  {profile.traderHandle.slice(0, 1).toUpperCase()}
                 </span>
+                <span className="fbm-account-name">@{profile.traderHandle}</span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 text-[#8B97A8] transition-transform duration-150 ${
-                    menuOpen ? 'rotate-180' : ''
-                  }`}
                   aria-hidden="true"
+                  className={`fbm-account-chevron${menuOpen ? ' is-open' : ''}`}
                 />
               </button>
 
               {menuOpen && (
-                <div className="fbm-fade-in absolute right-0 mt-2 w-56 bg-[#0D1118] border border-[#253042] rounded-md shadow-xl py-1.5 z-50">
+                <div className="fbm-account-menu">
                   {isAdmin && (
                     <>
                       <button
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
-                          onSetViewMode(
-                            viewMode === 'owner' ? 'public' : 'owner'
-                          );
+                          onSetViewMode(viewMode === 'owner' ? 'public' : 'owner');
                         }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-[#3B82F6] hover:bg-[#151D2B] flex items-center gap-2 cursor-pointer"
+                        className="fbm-menu-item is-accent"
                       >
                         {viewMode === 'owner' ? (
-                          <>
-                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                            Switch to Public Website
-                          </>
+                          <Eye aria-hidden="true" />
                         ) : (
-                          <>
-                            <LayoutDashboard
-                              className="w-3.5 h-3.5"
-                              aria-hidden="true"
-                            />
-                            Open Owner Studio
-                          </>
+                          <LayoutDashboard aria-hidden="true" />
                         )}
+                        {viewMode === 'owner' ? 'Public Website' : 'Open Owner Studio'}
                       </button>
-
                       <button
                         type="button"
                         onClick={() => {
                           setMenuOpen(false);
                           onOpenShareTrade();
                         }}
-                        className="w-full px-3.5 py-2 text-left text-xs font-medium text-white hover:bg-[#151D2B] flex items-center gap-2 cursor-pointer"
+                        className="fbm-menu-item"
                       >
-                        <Plus
-                          className="w-3.5 h-3.5 text-[#10B981]"
-                          aria-hidden="true"
-                        />
+                        <Plus aria-hidden="true" />
                         Publish Live Trade
                       </button>
-                      <div className="my-1 border-t border-[#1E2532]" />
+                      <div className="fbm-menu-divider" />
                     </>
                   )}
-
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
                       onOpenAuth('login');
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#C5D0DF] hover:bg-[#151D2B] flex items-center gap-2 cursor-pointer"
+                    className="fbm-menu-item"
                   >
-                    <User
-                      className="w-3.5 h-3.5 text-[#8B97A8]"
-                      aria-hidden="true"
-                    />
+                    <User aria-hidden="true" />
                     Account &amp; VIP Status
                   </button>
-
-                  <div className="my-1 border-t border-[#1E2532]" />
-
+                  <div className="fbm-menu-divider" />
                   <button
                     type="button"
                     onClick={async () => {
                       setMenuOpen(false);
                       await onSignOut();
                     }}
-                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-[#EF4444] hover:bg-[#151D2B] flex items-center gap-2 cursor-pointer"
+                    className="fbm-menu-item is-danger"
                   >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    <LogOut aria-hidden="true" />
                     Sign Out
                   </button>
                 </div>
@@ -244,84 +396,36 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setMobileNavOpen(false);
                 onOpenAuth('signup');
               }}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#3B82F6] hover:bg-[#2563EB] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
+              className="fbm-sign-in-button"
             >
-              Register / Sign In
+              Sign In
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setMenuOpen(false);
-              setMobileNavOpen((v) => !v);
-            }}
-            aria-label={mobileNavOpen ? 'Close menu' : 'Open navigation menu'}
-            aria-expanded={mobileNavOpen}
-            className="md:hidden p-2 text-[#98A4B5] hover:text-white bg-[#131924] border border-[#243044] rounded-md transition-colors cursor-pointer"
-          >
-            {mobileNavOpen ? (
-              <X className="w-4 h-4" aria-hidden="true" />
-            ) : (
-              <Menu className="w-4 h-4" aria-hidden="true" />
-            )}
-          </button>
         </div>
-      </div>
+      </header>
 
       {mobileNavOpen && (
-        <div className="fbm-fade-in md:hidden border-b border-[#1E2532] bg-[#090C11]/95 backdrop-blur-md px-6 py-4 space-y-2 shadow-xl">
-          {isAdmin && viewMode === 'owner' ? (
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  onSetViewMode('owner');
-                }}
-                className="py-2 text-left text-sm font-semibold text-white cursor-pointer"
-              >
-                Owner Studio
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  onSetViewMode('public');
-                }}
-                className="py-2 text-left text-sm font-medium text-[#98A4B5] hover:text-white cursor-pointer"
-              >
-                Public Website
-              </button>
-            </div>
-          ) : (
-            <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
-              {NAV_LINKS.map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  onClick={() => setMobileNavOpen(false)}
-                  className="py-2 text-sm font-medium text-[#C5D0DF] hover:text-white transition-colors"
-                >
-                  {link.label}
-                </a>
-              ))}
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileNavOpen(false);
-                    onSetViewMode('owner');
-                  }}
-                  className="mt-1 pt-2 border-t border-[#1E2532] text-left text-sm font-semibold text-[#3B82F6] cursor-pointer"
-                >
-                  Open Owner Studio
-                </button>
-              )}
-            </nav>
-          )}
-        </div>
+        <>
+          <button
+            type="button"
+            className="fbm-mobile-backdrop"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <div className="fbm-mobile-drawer">
+            {viewMode === 'public' ? renderNavigation(true) : (
+              <div className="fbm-sidebar-owner">
+                <p className="fbm-nav-heading">OWNER WORKSPACE</p>
+                <div className="fbm-owner-current">
+                  <LayoutDashboard aria-hidden="true" className="fbm-nav-icon" />
+                  <span className="fbm-nav-label">Owner Studio</span>
+                </div>
+              </div>
+            )}
+            {renderWorkspaceLinks(true)}
+          </div>
+        </>
       )}
-    </header>
+    </>
   );
 };

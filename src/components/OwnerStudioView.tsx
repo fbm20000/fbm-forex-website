@@ -1559,7 +1559,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   };
 
   return (
-    <main className="min-h-[calc(100vh-4rem)] bg-[#090C11] text-[#E6EDF5]">
+    <main className="fbm-owner-studio min-h-[calc(100vh-4rem)] bg-[#090C11] text-[#E6EDF5]">
       <div className="max-w-[1200px] mx-auto px-6 py-10 space-y-8">
         {/* Studio Header */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pb-6 border-b border-[#1E2532]">
@@ -1598,7 +1598,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         </div>
 
         {/* KPI Overview Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
+        <div className="fbm-owner-overview grid grid-cols-2 lg:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
           <div className="p-5">
             <div className="flex items-center justify-between text-xs text-[#8B97A8]">
               <span>Live Published Trades</span>
@@ -1650,7 +1650,11 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         </div>
 
         {/* Studio Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#1E2532] pb-3">
+        <div
+          role="group"
+          aria-label="Owner Studio sections"
+          className="fbm-owner-tabs flex flex-wrap items-center gap-2 border-b border-[#1E2532] pb-3"
+        >
           {(
             [
               { id: 'trades', label: `Live Trades (${liveTrades.length})` },
@@ -1685,6 +1689,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => onChangeTab(tab.id)}
+              aria-pressed={activeTab === tab.id}
               className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === tab.id
                   ? 'bg-[#1A2332] text-white border border-[#2C3A52]'
@@ -1699,7 +1704,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         <div
           key={activeTab}
           className={
-            tabAnimDir === 'forward' ? 'fbm-tab-forward' : 'fbm-tab-back'
+            `fbm-owner-tab-body ${
+              tabAnimDir === 'forward' ? 'fbm-tab-forward' : 'fbm-tab-back'
+            }`
           }
         >
         {/* TAB 1: LIVE PUBLISHED TRADES */}
@@ -6363,14 +6370,14 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
 
       {lightboxImageUrl && (
         <div
-          className="fbm-backdrop fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          className="fbm-backdrop fbm-admin-dialog fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Image preview"
           onClick={() => setLightboxImageUrl(null)}
         >
           <div
-            className="fbm-modal-panel relative max-w-4xl max-h-[90vh]"
+            className="fbm-modal-panel fbm-admin-dialog-panel relative max-w-4xl max-h-[90vh]"
             onClick={(e) => e.stopPropagation()}
           >
             <button

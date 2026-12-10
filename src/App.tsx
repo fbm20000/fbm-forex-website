@@ -45,6 +45,7 @@ import { formatRemainingCountdown } from './utils/time';
 import { Footer } from './components/Footer';
 import { AuthModal } from './components/AuthModal';
 import { AlertPreferencesModal } from './components/AlertPreferencesModal';
+import { SubscriberDashboard } from './components/SubscriberDashboard';
 import type { StudioTab } from './components/OwnerStudioView';
 import { INITIAL_SOCIALS } from './data/marketSeed';
 import type { TelegramLinkedAccount } from './types/trading';
@@ -6768,7 +6769,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#090C11] text-[#E6EDF5] transition-colors duration-200 overflow-x-clip">
+    <div
+      className={`fbm-app-root${
+        firebaseUser && !isAdmin ? ' fbm-subscriber-experience' : ''
+      }`}
+    >
       <TopBar
         profile={profile}
         authReady={authReady}
@@ -6786,9 +6791,11 @@ export default function App() {
         <div
           key="view-owner"
           className={
-            viewTransitionDir === 'forward'
-              ? 'fbm-page-forward'
-              : 'fbm-page-back'
+            `fbm-app-content ${
+              viewTransitionDir === 'forward'
+                ? 'fbm-page-forward'
+                : 'fbm-page-back'
+            }`
           }
         >
         <Suspense
@@ -6894,7 +6901,9 @@ export default function App() {
         <div
           key="view-public"
           className={
-            viewTransitionDir === 'back' ? 'fbm-page-back' : 'fbm-fade-in'
+            `fbm-app-content fbm-public-home ${
+              viewTransitionDir === 'back' ? 'fbm-page-back' : 'fbm-fade-in'
+            }`
           }
         >
           <main>
@@ -6941,6 +6950,19 @@ export default function App() {
                   </a>
                 </div>
               </div>
+            )}
+
+            {firebaseUser && profile && !isAdmin && (
+              <SubscriberDashboard
+                profile={profile}
+                trades={displayedTrades}
+                journalEntries={journalEntries}
+                vipStatus={vipStatus}
+                vipExpiresAtMs={vipExpiresAtMs}
+                nowMs={nowMs}
+                onManageAccount={() => handleOpenAuth('login')}
+                onOpenJournal={handleOpenJournal}
+              />
             )}
 
             <HeroSection

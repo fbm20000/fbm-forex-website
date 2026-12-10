@@ -85,7 +85,7 @@ export const OwnerChatExpiryAlert: React.FC<OwnerChatExpiryAlertProps> = ({
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="owner-chat-expiry-title"
-      className="fbm-modal-panel fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] max-w-md bg-[#0D1118] border border-[#F59E0B]/60 rounded-lg shadow-2xl p-5 space-y-4"
+      className="fbm-modal-panel fbm-admin-dialog-panel fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] max-w-md bg-[#0D1118] border border-[#F59E0B]/60 rounded-lg shadow-2xl p-5 space-y-4"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">

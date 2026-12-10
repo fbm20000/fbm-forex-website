@@ -325,7 +325,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
   return (
     <section
       id="track-record"
-      className="scroll-mt-16 border-b border-[#1E2532] bg-[#090C11]"
+      className="fbm-home-performance scroll-mt-16 border-b border-[#1E2532] bg-[#090C11]"
     >
       <div className="max-w-[1200px] mx-auto px-6 py-16 lg:py-20 space-y-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
