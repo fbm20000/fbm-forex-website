@@ -191,6 +191,16 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
     }
   }, [externalFilterTab]);
 
+  const handleViewVipSetups = () => {
+    setFilter('VIP');
+    window.requestAnimationFrame(() => {
+      document.getElementById('trade-setup-results')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
+
   useEffect(() => {
     try {
       if (typeof window !== 'undefined' && accountBalance.trim()) {
@@ -529,7 +539,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setFilter('VIP')}
+              onClick={handleViewVipSetups}
               className="fbm-vip-feature-action"
             >
               View VIP Setups
@@ -800,8 +810,9 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
 
         {filteredTrades.length === 0 ? (
           <div
+            id="trade-setup-results"
             key={`empty-${filter}-${sideFilter}`}
-            className="fbm-fade-in border border-[#1E2532] bg-[#0D1118] rounded-lg py-14 px-6 text-center space-y-3"
+            className="fbm-fade-in scroll-mt-24 border border-[#1E2532] bg-[#0D1118] rounded-lg py-14 px-6 text-center space-y-3"
           >
             <p className="text-sm text-[#8B97A8]">
               {filter === 'SAVED' && !isSignedIn
@@ -833,8 +844,9 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
           </div>
         ) : (
           <div
+            id="trade-setup-results"
             key={`grid-${filter}-${sideFilter}`}
-            className="fbm-fade-in grid grid-cols-1 lg:grid-cols-2 gap-5"
+            className="fbm-fade-in scroll-mt-24 grid grid-cols-1 lg:grid-cols-2 gap-5"
           >
             {filteredTrades.map((trade) => {
               const st = formatStatus(trade.status);
