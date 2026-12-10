@@ -279,7 +279,7 @@ export interface EconomicEvent {
   isSeedPreview?: boolean;
 }
 
-export type MacroAlertDestination = 'PUBLIC' | 'VIP_1' | 'VIP_2';
+export type MacroAlertDestination = 'PUBLIC' | 'VIP_1';
 
 export interface MacroAlertSettings {
   enabled: boolean;

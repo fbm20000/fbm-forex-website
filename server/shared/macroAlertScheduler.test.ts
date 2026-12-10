@@ -31,13 +31,12 @@ const event: MacroEvent = {
 
 const enabledSettings: MacroAlertSettings = {
   enabled: true,
-  destinations: { PUBLIC: true, VIP_1: true, VIP_2: true },
+  destinations: { PUBLIC: true, VIP_1: true },
 };
 
 const destinations: MacroDestinationConfig[] = [
   { destination: 'PUBLIC', chatId: '-1001', configured: true },
   { destination: 'VIP_1', chatId: '-1002', configured: true },
-  { destination: 'VIP_2', chatId: '-1003', configured: true },
 ];
 
 interface MemoryDelivery {
@@ -166,7 +165,7 @@ function createSender(
   };
 }
 
-test('only triggers at or after the scheduled time and sends to all destinations once', async () => {
+test('only triggers at or after the scheduled time and sends to both configured destinations once', async () => {
   const store = new MemoryMacroDeliveryStore();
   const sent = createSender(async () => ({ status: 'SENT', retryable: false }));
 
@@ -208,20 +207,20 @@ test('only triggers at or after the scheduled time and sends to all destinations
 
   assert.deepEqual(
     sent.calls.map((call) => call.chatId).sort(),
-    ['-1001', '-1002', '-1003']
+    ['-1001', '-1002']
   );
   assert.match(sent.calls[0].message, /Risk reminder:/);
   assert.equal(
     [...store.deliveries.values()].filter((delivery) => delivery.status === 'SENT')
       .length,
-    3
+    2
   );
 });
 
 test('automatic OFF blocks scheduler sends while manual send remains independent', async () => {
   const disabledSettings: MacroAlertSettings = {
     enabled: false,
-    destinations: { PUBLIC: true, VIP_1: true, VIP_2: true },
+    destinations: { PUBLIC: true, VIP_1: true },
   };
   const store = new MemoryMacroDeliveryStore();
   const sender = createSender(async () => ({
@@ -255,7 +254,7 @@ test('automatic OFF blocks scheduler sends while manual send remains independent
     sender: sender.sender,
     manualRetry: true,
   });
-  assert.deepEqual(manualResult, { attempted: 3, sent: 3 });
+  assert.deepEqual(manualResult, { attempted: 2, sent: 2 });
   assert.equal(disabledSettings.enabled, false);
 
   await processMacroEventDeliveries({
@@ -267,7 +266,7 @@ test('automatic OFF blocks scheduler sends while manual send remains independent
     now: Date.parse(upcomingEvent.scheduledAt),
     sender: sender.sender,
   });
-  assert.equal(sender.calls.length, 3);
+  assert.equal(sender.calls.length, 2);
   assert.ok(
     [...store.deliveries.values()].every(
       (delivery) => delivery.deliveryMode === 'MANUAL'
@@ -308,7 +307,7 @@ test('retries explicit Telegram failures but does not retry unknown send outcome
     sender: retrySender.sender,
   });
   assert.equal(calls.get('-1001'), 2);
-  assert.equal(retrySender.calls.length, 4);
+  assert.equal(retrySender.calls.length, 3);
 
   const unknownStore = new MemoryMacroDeliveryStore();
   const unknownSender = createSender(async () => ({

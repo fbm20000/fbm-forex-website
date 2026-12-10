@@ -705,7 +705,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [macroSettingsDraft, setMacroSettingsDraft] =
     useState<MacroAlertSettings>({
       enabled: false,
-      destinations: { PUBLIC: true, VIP_1: true, VIP_2: true },
+      destinations: { PUBLIC: true, VIP_1: true },
     });
   const [macroSettingsDirty, setMacroSettingsDirty] = useState(false);
   const [macroSettingsSaving, setMacroSettingsSaving] = useState(false);
@@ -4770,7 +4770,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       [
                         ['PUBLIC', 'Public Telegram channel'],
                         ['VIP_1', 'VIP Telegram channel 1'],
-                        ['VIP_2', 'VIP Telegram channel 2'],
                       ] as const
                     ).map(([destination, label]) => {
                       const configured =
@@ -4812,7 +4811,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 : 'text-[#F59E0B]'
                             }
                           >
-                            {configured ? 'Configured' : 'Missing secret'}
+                            {configured
+                              ? 'Configured'
+                              : 'Missing or invalid configuration'}
                           </span>
                         </label>
                       );
@@ -4880,7 +4881,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             ? 'Public'
                             : delivery.destination === 'VIP_1'
                             ? 'VIP 1'
-                            : 'VIP 2';
+                            : 'VIP';
                         const retryKey = `${delivery.eventId}:${delivery.destination}`;
                         return (
                           <div
@@ -5201,8 +5202,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       const isManualCustom =
                         manualIdSet.has(ev.id) && !ev.id.startsWith('auto_');
                       const isBusy = togglingEventId === ev.id;
-                      const manualDestinations = (
-                        ['PUBLIC', 'VIP_1', 'VIP_2'] as MacroAlertDestination[]
+                      const manualDestinations: MacroAlertDestination[] = (
+                        ['PUBLIC', 'VIP_1'] as const
                       ).filter(
                         (destination) =>
                           macroAlertAdminStatus?.settings.destinations[
@@ -5211,13 +5212,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       );
                       const destinationSelectionDirty =
                         macroAlertAdminStatus !== null &&
-                        (
-                          [
-                            'PUBLIC',
-                            'VIP_1',
-                            'VIP_2',
-                          ] as MacroAlertDestination[]
-                        ).some(
+                        (['PUBLIC', 'VIP_1'] as const).some(
                           (destination) =>
                             macroSettingsDraft.destinations[destination] !==
                             macroAlertAdminStatus.settings.destinations[

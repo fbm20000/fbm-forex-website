@@ -82,7 +82,7 @@ available while it is OFF. To send alerts to the selected channels, configure
 these server-side environment variables in Vercel:
 
 - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the public channel.
-- `TELEGRAM_VIP_CHAT_ID` and `TELEGRAM_VIP_CHAT_ID_2` for the two VIP channels.
+- `TELEGRAM_VIP_CHAT_ID` for the single VIP channel.
 - `MACRO_SCHEDULER_SECRET`: a long, unique secret used to authenticate the scheduler.
 
 The deployed server also needs its existing Firebase Admin service-account

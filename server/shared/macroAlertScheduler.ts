@@ -27,7 +27,7 @@ const MAX_RETRY_AGE_MS = 15 * 60_000;
 const DELIVERY_LEASE_MS = 2 * 60_000;
 const MAX_DELIVERY_ATTEMPTS = 5;
 const RETRY_DELAYS_MS = [30_000, 90_000, 180_000, 300_000];
-const DESTINATIONS: MacroAlertDestination[] = ['PUBLIC', 'VIP_1', 'VIP_2'];
+const DESTINATIONS: MacroAlertDestination[] = ['PUBLIC', 'VIP_1'];
 
 export interface MacroEvent extends EconomicEvent {
   source: 'AUTO' | 'OWNER';
@@ -88,7 +88,6 @@ export const DEFAULT_MACRO_ALERT_SETTINGS: MacroAlertSettings = {
   destinations: {
     PUBLIC: true,
     VIP_1: true,
-    VIP_2: true,
   },
 };
 
@@ -129,7 +128,6 @@ function parseSettings(value: unknown): MacroAlertSettings {
     destinations: {
       PUBLIC: destinations.PUBLIC !== false,
       VIP_1: destinations.VIP_1 !== false,
-      VIP_2: destinations.VIP_2 !== false,
     },
   };
 }
@@ -139,7 +137,6 @@ function getDestinationConfigs(): MacroDestinationConfig[] {
   const candidates: Array<[MacroAlertDestination, string]> = [
     ['PUBLIC', process.env.TELEGRAM_CHAT_ID?.trim() || ''],
     ['VIP_1', process.env.TELEGRAM_VIP_CHAT_ID?.trim() || ''],
-    ['VIP_2', process.env.TELEGRAM_VIP_CHAT_ID_2?.trim() || ''],
   ];
   return candidates.map(([destination, chatId]) => ({
     destination,
@@ -803,7 +800,6 @@ export async function saveMacroAlertSettings(
       destinations: {
         PUBLIC: input.destinations.PUBLIC,
         VIP_1: input.destinations.VIP_1,
-        VIP_2: input.destinations.VIP_2,
       },
       updatedBy: ownerUid,
       updatedAt: Date.now(),
