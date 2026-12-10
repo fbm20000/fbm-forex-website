@@ -2922,6 +2922,7 @@ export default function App() {
       telegramRevocationResultSaved?: boolean;
       telegramRevocationResultError?: string;
       telegramNotificationError?: string;
+      telegramRetryable?: boolean;
     } | null> => {
       if (!firebaseUser || !isAdmin) return null;
 
@@ -2969,6 +2970,8 @@ export default function App() {
           telegramRevocationResultSaved?: boolean;
           telegramRevocationResultError?: string;
           telegramNotificationError?: string;
+          telegramRetryable?: boolean;
+          telegramOriginalMessageRefsPersisted?: boolean;
           webPushStatus?: 'sent' | 'partial' | 'not_configured' | 'failed' | 'skipped';
           webPushSentCount?: number;
           webPushFailedCount?: number;
@@ -3031,9 +3034,24 @@ export default function App() {
                 updatedAt: serverTimestamp(),
               });
             } catch (linkErr) {
-              console.warn('Unable to store telegramMessageRefs on trade:', linkErr);
+              console.error(
+                'Unable to persist Telegram trade message references:',
+                linkErr
+              );
+              showToast(
+                'Telegram message references could not be saved to this trade.'
+              );
             }
           }
+        }
+
+        if (data.telegramOriginalMessageRefsPersisted === false) {
+          console.error(
+            `Original Telegram setup reference persistence failed for trade ${logMeta.tradeId ?? 'unknown'}.`
+          );
+          showToast(
+            'Telegram setup was sent, but its original message reference could not be saved. Automatic replies are paused.'
+          );
         }
 
         const telegramStatus = data.telegramStatus ?? 'not_configured';
@@ -3125,6 +3143,7 @@ export default function App() {
           telegramRevocationResultSaved: data.telegramRevocationResultSaved,
           telegramRevocationResultError: data.telegramRevocationResultError,
           telegramNotificationError: data.telegramNotificationError,
+          telegramRetryable: data.telegramRetryable,
         };
       } catch (err) {
         showToast(
@@ -3162,6 +3181,7 @@ export default function App() {
       return dispatchTelegramPayload(
         {
           alertType: 'TRADE',
+          tradeId: trade.id,
           eventKind,
           symbol: trade.symbol,
           side: trade.side,
@@ -4289,7 +4309,12 @@ export default function App() {
       orderType?: OrderType;
       preserveTriggerLocks?: boolean;
     }
-  ): Promise<{ dbUpdated: boolean; telegramDelivered: boolean; unconfigured?: boolean }> => {
+  ): Promise<{
+    dbUpdated: boolean;
+    telegramDelivered: boolean;
+    unconfigured?: boolean;
+    telegramRetryable?: boolean;
+  }> => {
     if (!isAdmin || !firebaseUser) {
       return { dbUpdated: false, telegramDelivered: false };
     }
@@ -4479,7 +4504,12 @@ export default function App() {
             dispatchRes.vipTelegramStatus !== 'sent' &&
             dispatchRes.vipTelegramStatus !== 'failed'
         );
-        return { dbUpdated: true, telegramDelivered: sent, unconfigured };
+        return {
+          dbUpdated: true,
+          telegramDelivered: sent,
+          unconfigured,
+          telegramRetryable: dispatchRes?.telegramRetryable === true,
+        };
       }
       return { dbUpdated: true, telegramDelivered: true };
     } catch (err) {
@@ -4571,7 +4601,8 @@ export default function App() {
       const storageKey = `fbm_trig_${trade.id}_${metrics.trigger}`;
       let alreadyPersisted = false;
       try {
-        alreadyPersisted = window.localStorage.getItem(storageKey) === '1';
+        const savedTriggerState = window.localStorage.getItem(storageKey);
+        alreadyPersisted = savedTriggerState === '1' || savedTriggerState === 'stopped';
       } catch {
         alreadyPersisted = false;
       }
@@ -4686,9 +4717,20 @@ export default function App() {
           }
         };
 
-        const markRetryOrPause = (unconfigured: boolean, label: string) => {
+        const markRetryOrPause = (
+          unconfigured: boolean,
+          retryable: boolean,
+          label: string
+        ) => {
           if (unconfigured) {
             autoDispatchedKeysRef.current.add(eventKey);
+          } else if (!retryable) {
+            autoDispatchedKeysRef.current.add(eventKey);
+            try {
+              window.localStorage.setItem(storageKey, 'stopped');
+            } catch {
+              // Ignore storage limit errors
+            }
           } else {
             autoTriggerRetryAtRef.current[eventKey] = Date.now() + 45_000;
             showToast(`Telegram auto-alert retrying shortly for ${label}`);
@@ -4716,7 +4758,11 @@ export default function App() {
               if (res.telegramDelivered) {
                 markPersisted();
               } else {
-                markRetryOrPause(Boolean(res.unconfigured), `${trade.symbol} TP1`);
+                markRetryOrPause(
+                  Boolean(res.unconfigured),
+                  Boolean(res.telegramRetryable),
+                  `${trade.symbol} TP1`
+                );
               }
             } else if (metrics.trigger === 'TP2_HIT') {
               const totalPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
@@ -4742,7 +4788,11 @@ export default function App() {
               if (res.telegramDelivered) {
                 markPersisted();
               } else {
-                markRetryOrPause(Boolean(res.unconfigured), `${trade.symbol} TP2`);
+                markRetryOrPause(
+                  Boolean(res.unconfigured),
+                  Boolean(res.telegramRetryable),
+                  `${trade.symbol} TP2`
+                );
               }
             } else if (metrics.trigger === 'SL_HIT') {
               const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
@@ -4773,7 +4823,11 @@ export default function App() {
                 if (res.telegramDelivered) {
                   markPersisted();
                 } else {
-                  markRetryOrPause(Boolean(res.unconfigured), `${trade.symbol} SL`);
+                  markRetryOrPause(
+                    Boolean(res.unconfigured),
+                    Boolean(res.telegramRetryable),
+                    `${trade.symbol} SL`
+                  );
                 }
               } else {
                 const lossPips = -Math.abs(Number(metrics.floatingPips.toFixed(1)));
@@ -4789,7 +4843,11 @@ export default function App() {
                 if (res.telegramDelivered) {
                   markPersisted();
                 } else {
-                  markRetryOrPause(Boolean(res.unconfigured), `${trade.symbol} SL`);
+                  markRetryOrPause(
+                    Boolean(res.unconfigured),
+                    Boolean(res.telegramRetryable),
+                    `${trade.symbol} SL`
+                  );
                 }
               }
             } else if (metrics.trigger === 'PROFIT_TARGET') {
@@ -4813,7 +4871,11 @@ export default function App() {
                   `Auto-alert dispatched: ${trade.symbol} running +${runPips} ${metrics.unitSuffix}`
                 );
               } else {
-                markRetryOrPause(Boolean(res.unconfigured), trade.symbol);
+                markRetryOrPause(
+                  Boolean(res.unconfigured),
+                  Boolean(res.telegramRetryable),
+                  trade.symbol
+                );
               }
             } else if (metrics.trigger === 'NEAR_TP1') {
               const runPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
@@ -4857,7 +4919,11 @@ export default function App() {
                 markPersisted();
                 showToast(`Auto-alert dispatched: ${trade.symbol} approaching TP1`);
               } else {
-                markRetryOrPause(unconfigured, `${trade.symbol} Near TP1`);
+                markRetryOrPause(
+                  unconfigured,
+                  Boolean(dispatchRes?.telegramRetryable),
+                  `${trade.symbol} Near TP1`
+                );
               }
             } else if (metrics.trigger === 'NEAR_TP2') {
               const runPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
@@ -4901,7 +4967,11 @@ export default function App() {
                 markPersisted();
                 showToast(`Auto-alert dispatched: ${trade.symbol} approaching TP2`);
               } else {
-                markRetryOrPause(unconfigured, `${trade.symbol} Near TP2`);
+                markRetryOrPause(
+                  unconfigured,
+                  Boolean(dispatchRes?.telegramRetryable),
+                  `${trade.symbol} Near TP2`
+                );
               }
             } else if (metrics.trigger === 'LIMIT_FILLED') {
               const res = await handleUpdateStatusRef.current(
@@ -4919,7 +4989,11 @@ export default function App() {
                 markPersisted();
                 showToast(`Auto-alert dispatched: ${trade.symbol} Limit Entry filled`);
               } else {
-                markRetryOrPause(Boolean(res.unconfigured), `${trade.symbol} Limit`);
+                markRetryOrPause(
+                  Boolean(res.unconfigured),
+                  Boolean(res.telegramRetryable),
+                  `${trade.symbol} Limit`
+                );
               }
             }
           } finally {

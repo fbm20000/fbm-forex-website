@@ -20,6 +20,8 @@ import {
   markVipWelcomeSent,
   saveVipMembershipRevocationOutcome,
   saveVipJoinRequestLink,
+  getTelegramTradeOriginalMessageRefs,
+  saveTelegramTradeOriginalMessageRefs,
   TelegramAccountLinkError,
   TelegramLinkTokenError,
 } from './firebaseAdmin.js';
@@ -49,6 +51,14 @@ import {
   resolvePublicSiteUrl,
 } from './http.js';
 import { getTelegramLinkTokenFromStart } from './telegramLinkToken.js';
+import {
+  canSafelyRetryTelegramTradeUpdate,
+  encodeTelegramTradeOriginalMessageRef,
+  parseTelegramTradeOriginalMessageRef,
+  sendTelegramTradeUpdateReply,
+  telegramReplyFields,
+  type TelegramTradeDeliveryResult,
+} from './telegramTradeReplies.js';
 
 export interface TelegramSingleChatStats {
   memberCount: number | null;
@@ -1651,6 +1661,7 @@ function buildTelegramLinksBlock(options: {
 export interface DispatchPayload {
   isTest?: unknown;
   alertType?: unknown;
+  tradeId?: unknown;
   eventKind?: unknown;
   symbol?: unknown;
   side?: unknown;
@@ -1809,6 +1820,22 @@ export async function dispatchOwnerAlerts(options: {
   ].includes(rawAlertType)
     ? rawAlertType
     : 'TRADE';
+  const tradeId = cleanStr(body.tradeId, 128);
+  const rawTradeEventKind = cleanStr(body.eventKind, 20) || 'NEW_TRADE';
+  const eventKind = [
+    'NEW_TRADE',
+    'TRADE_UPDATE',
+    'OUTCOME_UPDATE',
+    'LIMIT_FILLED',
+    'NEAR_TP1',
+    'NEAR_TP2',
+  ].includes(rawTradeEventKind)
+    ? rawTradeEventKind
+    : 'NEW_TRADE';
+  const editExistingTradeUpdate =
+    eventKind === 'TRADE_UPDATE' && body.editExistingMessage === true;
+  const isTradeUpdateReply =
+    alertType === 'TRADE' && eventKind !== 'NEW_TRADE' && !editExistingTradeUpdate;
 
   const baseSiteUrl = resolvePublicSiteUrl({
     bodySiteUrl: body.siteUrl,
@@ -2354,17 +2381,6 @@ export async function dispatchOwnerAlerts(options: {
     ].includes(rawStatus)
       ? rawStatus
       : 'ACTIVE';
-    const rawEventKind = cleanStr(body.eventKind, 20) || 'NEW_TRADE';
-    const eventKind = [
-      'NEW_TRADE',
-      'TRADE_UPDATE',
-      'OUTCOME_UPDATE',
-      'LIMIT_FILLED',
-      'NEAR_TP1',
-      'NEAR_TP2',
-    ].includes(rawEventKind)
-      ? rawEventKind
-      : 'NEW_TRADE';
     const entryPrice = cleanStr(body.entryPrice, 24);
     const stopLoss = cleanStr(body.stopLoss, 24);
     const tp1 = cleanStr(body.tp1, 24);
@@ -2402,8 +2418,6 @@ export async function dispatchOwnerAlerts(options: {
       };
     }
 
-    const editExistingRequested =
-      eventKind === 'TRADE_UPDATE' && body.editExistingMessage === true;
     const rawExistingRefs = Array.isArray(body.existingMessageRefs)
       ? body.existingMessageRefs
       : [];
@@ -2538,7 +2552,7 @@ export async function dispatchOwnerAlerts(options: {
     }
 
     const willEditInPlace =
-      editExistingRequested &&
+      editExistingTradeUpdate &&
       (freeEditMsgId !== null || vipEditMsgId !== null);
 
     const builtLockedOrPublic = buildFormattedTradeAlert({
@@ -2648,7 +2662,37 @@ export async function dispatchOwnerAlerts(options: {
   const vipTelegramConfigured = Boolean(tgToken && tgVipChatId);
 
   const messageRefsSet = new Set<string>();
+  const originalMessageRefsByChannel = new Map<'free' | 'vip', string>();
+  const tradeReplyResults: TelegramTradeDeliveryResult[] = [];
   let telegramEdited = false;
+  let originalMessageRefs: string[] = [];
+  let originalMessageRefsPersisted: boolean | undefined;
+
+  if (isTradeUpdateReply && tgToken) {
+    if (!tradeId) {
+      console.warn('Telegram trade update skipped: missing internal trade ID.');
+    } else {
+      try {
+        originalMessageRefs =
+          await getTelegramTradeOriginalMessageRefs(tradeId);
+      } catch (error) {
+        console.error(
+          `Unable to load original Telegram message references for trade ${tradeId}:`,
+          error
+        );
+        telegramError =
+          'Unable to verify the original Telegram setup message. No reply was sent.';
+      }
+    }
+  }
+  const originalRefChannels = new Set(
+    originalMessageRefs
+      .map(parseTelegramTradeOriginalMessageRef)
+      .filter((ref) => ref !== null)
+      .map((ref) => ref.channel)
+  );
+  const hasOriginalFreeMessage = originalRefChannels.has('free');
+  const hasOriginalVipMessage = originalRefChannels.has('vip');
 
   const isEditMode =
     alertType === 'TRADE' &&
@@ -2683,8 +2727,25 @@ export async function dispatchOwnerAlerts(options: {
       else vipNumericChatId = res.chatId;
     }
     for (const msgId of res.messageIds ?? []) {
-      if (typeof msgId === 'number' && Number.isFinite(msgId)) {
+      if (Number.isSafeInteger(msgId) && msgId > 0) {
         messageRefsSet.add(`${kind}:${Math.trunc(msgId)}`);
+      }
+    }
+    if (
+      alertType === 'TRADE' &&
+      eventKind === 'NEW_TRADE' &&
+      !originalMessageRefsByChannel.has(kind)
+    ) {
+      const messageId = res.messageIds?.find(
+        (id) => Number.isSafeInteger(id) && id > 0
+      );
+      if (messageId && res.chatId) {
+        const encoded = encodeTelegramTradeOriginalMessageRef(
+          kind,
+          res.chatId,
+          messageId
+        );
+        if (encoded) originalMessageRefsByChannel.set(kind, encoded);
       }
     }
   };
@@ -2792,11 +2853,13 @@ export async function dispatchOwnerAlerts(options: {
     messageHtml: string,
     photoSource: typeof tradePhotoSource,
     markup: typeof replyMarkup,
-    editMessageId: number | null = null
+    editMessageId: number | null = null,
+    replyToMessageId: number | null = null
   ): Promise<{
     ok: boolean;
     edited?: boolean;
     error?: string;
+    retryable?: boolean;
     messageIds?: number[];
     chatId?: string;
   }> => {
@@ -2827,6 +2890,7 @@ export async function dispatchOwnerAlerts(options: {
             parse_mode: 'HTML',
             disable_web_page_preview: true,
             ...(markup ? { reply_markup: markup } : {}),
+            ...telegramReplyFields(replyToMessageId),
           }),
           signal: AbortSignal.timeout(6000),
         }
@@ -2849,6 +2913,11 @@ export async function dispatchOwnerAlerts(options: {
         form.append('chat_id', targetChatId);
         form.append('caption', captionHtml);
         form.append('parse_mode', 'HTML');
+        for (const [key, value] of Object.entries(
+          telegramReplyFields(replyToMessageId)
+        )) {
+          form.append(key, String(value));
+        }
         if (includeButtons && markup) {
           form.append('reply_markup', JSON.stringify(markup));
         }
@@ -2872,6 +2941,7 @@ export async function dispatchOwnerAlerts(options: {
           caption: captionHtml,
           parse_mode: 'HTML',
           ...(includeButtons && markup ? { reply_markup: markup } : {}),
+          ...telegramReplyFields(replyToMessageId),
         }),
         signal: AbortSignal.timeout(6000),
       });
@@ -2881,14 +2951,20 @@ export async function dispatchOwnerAlerts(options: {
       try {
         const okJson = (await resp.json()) as {
           ok?: boolean;
+          description?: string;
           result?: {
             message_id?: number;
             chat?: { id?: number | string };
           };
         };
         return {
+          parsed: true,
+          telegramOk: okJson.ok === true,
+          description: String(okJson.description || ''),
           messageId:
-            typeof okJson.result?.message_id === 'number'
+            typeof okJson.result?.message_id === 'number' &&
+            Number.isSafeInteger(okJson.result.message_id) &&
+            okJson.result.message_id > 0
               ? okJson.result.message_id
               : undefined,
           chatId:
@@ -2897,7 +2973,7 @@ export async function dispatchOwnerAlerts(options: {
               : undefined,
         };
       } catch {
-        return {};
+        return { parsed: false, telegramOk: false, description: '' };
       }
     };
 
@@ -2905,6 +2981,7 @@ export async function dispatchOwnerAlerts(options: {
       const collectedIds: number[] = [];
       let resolvedChatId: string | undefined;
       let tgResp: globalThis.Response;
+      let tgMeta: Awaited<ReturnType<typeof extractMeta>>;
       if (photoSource) {
         const fitsSingleCaption = messageHtml.length <= 1024;
         const photoCaption = fitsSingleCaption
@@ -2915,45 +2992,72 @@ export async function dispatchOwnerAlerts(options: {
           photoCaption,
           fitsSingleCaption
         );
-        if (photoResp.ok && fitsSingleCaption) {
+        const photoMeta = await extractMeta(photoResp);
+        const photoAccepted =
+          photoResp.ok &&
+          photoMeta.telegramOk &&
+          typeof photoMeta.messageId === 'number' &&
+          Boolean(photoMeta.chatId);
+        if (photoAccepted && fitsSingleCaption) {
           tgResp = photoResp;
+          tgMeta = photoMeta;
+        } else if (
+          photoAccepted &&
+          typeof photoMeta.messageId === 'number' &&
+          photoMeta.chatId
+        ) {
+          collectedIds.push(photoMeta.messageId);
+          resolvedChatId = photoMeta.chatId;
+          tgResp = await sendText();
+          tgMeta = await extractMeta(tgResp);
         } else {
-          if (photoResp.ok) {
-            const photoMeta = await extractMeta(photoResp);
-            if (typeof photoMeta.messageId === 'number') {
-              collectedIds.push(photoMeta.messageId);
-            }
-            if (photoMeta.chatId) resolvedChatId = photoMeta.chatId;
+          const photoRejected =
+            (photoMeta.parsed && photoMeta.telegramOk === false) ||
+            (photoResp.status >= 400 && photoResp.status < 500);
+          if (!photoRejected) {
+            return {
+              ok: false,
+              error:
+                'Telegram photo delivery outcome is unknown; no retry was attempted.',
+              retryable: false,
+            };
           }
           tgResp = await sendText();
+          tgMeta = await extractMeta(tgResp);
         }
       } else {
         tgResp = await sendText();
+        tgMeta = await extractMeta(tgResp);
       }
 
-      if (tgResp.ok) {
-        const mainMeta = await extractMeta(tgResp);
-        if (typeof mainMeta.messageId === 'number') {
-          collectedIds.push(mainMeta.messageId);
-        }
-        if (mainMeta.chatId) resolvedChatId = mainMeta.chatId;
+      if (
+        tgResp.ok &&
+        tgMeta.telegramOk &&
+        typeof tgMeta.messageId === 'number' &&
+        tgMeta.chatId
+      ) {
+        collectedIds.push(tgMeta.messageId);
+        resolvedChatId = tgMeta.chatId;
         return {
           ok: true,
           messageIds: collectedIds,
           chatId: resolvedChatId,
         };
       }
-      try {
-        const errJson = (await tgResp.json()) as { description?: string };
-        return {
-          ok: false,
-          error: String(
-            errJson.description || `Telegram HTTP ${tgResp.status}`
-          ).slice(0, 180),
-        };
-      } catch {
-        return { ok: false, error: `Telegram HTTP ${tgResp.status}` };
-      }
+      return {
+        ok: false,
+        error: (tgMeta.description || `Telegram HTTP ${tgResp.status}`).slice(
+          0,
+          180
+        ),
+        retryable:
+          collectedIds.length === 0 &&
+          tgResp.status === 429 &&
+          tgMeta.parsed &&
+          !tgMeta.telegramOk,
+        ...(collectedIds.length > 0 ? { messageIds: collectedIds } : {}),
+        ...(resolvedChatId ? { chatId: resolvedChatId } : {}),
+      };
     } catch (err) {
       return {
         ok: false,
@@ -2961,8 +3065,56 @@ export async function dispatchOwnerAlerts(options: {
           err instanceof Error
             ? err.message.slice(0, 180)
             : 'Network error calling Telegram API',
+        retryable: false,
       };
     }
+  };
+
+  const deliverTradeAlertToChat = async (
+    channel: 'free' | 'vip',
+    targetChatId: string,
+    messageHtml: string,
+    photoSource: typeof tradePhotoSource,
+    markup: typeof replyMarkup,
+    editMessageId: number | null = null
+  ): Promise<{
+    ok: boolean;
+    edited?: boolean;
+    error?: string;
+    retryable?: boolean;
+    missingOriginal?: boolean;
+    messageIds?: number[];
+    chatId?: string;
+  }> => {
+    if (!isTradeUpdateReply) {
+      return deliverToTelegramChat(
+        targetChatId,
+        messageHtml,
+        photoSource,
+        markup,
+        editMessageId
+      );
+    }
+
+    const result = await sendTelegramTradeUpdateReply(
+      originalMessageRefs,
+      channel,
+      (original) =>
+        deliverToTelegramChat(
+          original.chatId,
+          messageHtml,
+          photoSource,
+          markup,
+          null,
+          original.messageId
+        ),
+      (message) =>
+        console.warn(
+          `Trade ${tradeId || 'unknown'}: ${message}`
+        )
+    );
+    tradeReplyResults.push(result);
+    return result;
   };
 
   let generatedVipInviteLink: string | undefined;
@@ -3490,13 +3642,20 @@ export async function dispatchOwnerAlerts(options: {
 
   if (
     tgToken &&
-    (tgChatId || tgVipChatId) &&
+    (tgChatId || tgVipChatId || isTradeUpdateReply) &&
     alertType !== 'VIP_APPROVED' &&
     alertType !== 'VIP_EXPIRED' &&
     alertType !== 'VIP_REVOKE'
   ) {
-    const effectiveTargetChannel =
-      alertType === 'VIP_APPROVED' ? 'VIP_ONLY' : targetChannel;
+    const effectiveTargetChannel = isTradeUpdateReply
+      ? hasOriginalFreeMessage && hasOriginalVipMessage
+        ? 'BOTH'
+        : hasOriginalVipMessage
+        ? 'VIP_ONLY'
+        : 'FREE_ONLY'
+      : alertType === 'VIP_APPROVED'
+      ? 'VIP_ONLY'
+      : targetChannel;
     const hasSeparateVipChannel = Boolean(
       tgVipChatId && tgVipChatId !== tgChatId
     );
@@ -3504,8 +3663,9 @@ export async function dispatchOwnerAlerts(options: {
 
     if (effectiveTargetChannel === 'VIP_ONLY') {
       telegramStatus = tgChatId ? 'skipped' : 'not_configured';
-      if (tgVipChatId) {
-        const vipRes = await deliverToTelegramChat(
+      if (tgVipChatId || isTradeUpdateReply) {
+        const vipRes = await deliverTradeAlertToChat(
+          'vip',
           tgVipChatId,
           vipChannelBody,
           tradePhotoSource,
@@ -3525,13 +3685,14 @@ export async function dispatchOwnerAlerts(options: {
       }
     } else if (effectiveTargetChannel === 'FREE_ONLY') {
       vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
-      if (tgChatId) {
+      if (tgChatId || isTradeUpdateReply) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserMarkup : replyMarkup;
-        const pubRes = await deliverToTelegramChat(
-          tgChatId,
+        const pubRes = await deliverTradeAlertToChat(
+          'free',
+          tgChatId || '',
           freeHtml,
           tradePhotoSource,
           freeMarkup,
@@ -3544,13 +3705,14 @@ export async function dispatchOwnerAlerts(options: {
         }
       }
     } else if (effectiveTargetChannel === 'BOTH') {
-      if (tgChatId) {
+      if (tgChatId || isTradeUpdateReply) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserMarkup : replyMarkup;
-        const pubRes = await deliverToTelegramChat(
-          tgChatId,
+        const pubRes = await deliverTradeAlertToChat(
+          'free',
+          tgChatId || '',
           freeHtml,
           tradePhotoSource,
           freeMarkup,
@@ -3564,8 +3726,12 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         telegramStatus = 'not_configured';
       }
-      if (tgVipChatId && tgVipChatId !== tgChatId) {
-        const vipRes = await deliverToTelegramChat(
+      if (
+        (tgVipChatId && tgVipChatId !== tgChatId) ||
+        (isTradeUpdateReply && hasOriginalVipMessage)
+      ) {
+        const vipRes = await deliverTradeAlertToChat(
+          'vip',
           tgVipChatId,
           vipChannelBody,
           tradePhotoSource,
@@ -3582,7 +3748,8 @@ export async function dispatchOwnerAlerts(options: {
         vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
       }
     } else if (isVipTradeAlert && hasSeparateVipChannel) {
-      const vipRes = await deliverToTelegramChat(
+      const vipRes = await deliverTradeAlertToChat(
+        'vip',
         tgVipChatId,
         vipChannelBody,
         tradePhotoSource,
@@ -3597,8 +3764,9 @@ export async function dispatchOwnerAlerts(options: {
       }
 
       if (tgChatId && !skipPublicTeaser && vipPublicTeaserHtml) {
-        const pubRes = await deliverToTelegramChat(
-          tgChatId,
+        const pubRes = await deliverTradeAlertToChat(
+          'free',
+          tgChatId || '',
           vipPublicTeaserHtml,
           tradePhotoSource,
           vipPublicTeaserMarkup,
@@ -3612,13 +3780,14 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         telegramStatus = tgChatId ? 'skipped' : vipTelegramStatus;
       }
-    } else if (tgChatId) {
+    } else if (tgChatId || isTradeUpdateReply) {
       const freeHtml =
         isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
       const freeMarkup =
         isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserMarkup : replyMarkup;
-      const pubRes = await deliverToTelegramChat(
-        tgChatId,
+      const pubRes = await deliverTradeAlertToChat(
+        'free',
+        tgChatId || '',
         freeHtml,
         tradePhotoSource,
         freeMarkup,
@@ -3644,8 +3813,9 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
       }
-    } else if (tgVipChatId) {
-      const vipRes = await deliverToTelegramChat(
+    } else if (tgVipChatId || (isTradeUpdateReply && hasOriginalVipMessage)) {
+      const vipRes = await deliverTradeAlertToChat(
+        'vip',
         tgVipChatId,
         vipChannelBody,
         tradePhotoSource,
@@ -3735,6 +3905,53 @@ export async function dispatchOwnerAlerts(options: {
     buildPublicWebPushEvent(body, baseSiteUrl)
   );
 
+  const telegramOriginalMessageRefs = Array.from(
+    originalMessageRefsByChannel.values()
+  );
+  const setupTelegramDelivered =
+    telegramStatus === 'sent' || vipTelegramStatus === 'sent';
+  if (
+    alertType === 'TRADE' &&
+    eventKind === 'NEW_TRADE' &&
+    setupTelegramDelivered
+  ) {
+    if (telegramOriginalMessageRefs.length === 0) {
+      originalMessageRefsPersisted = false;
+      console.error(
+        `Telegram setup for trade ${tradeId || 'unknown'} was accepted without a valid original message reference.`
+      );
+      telegramError =
+        'Telegram setup was sent, but Telegram did not return a usable original message reference.';
+    } else if (!tradeId) {
+      originalMessageRefsPersisted = false;
+      console.error(
+        'Telegram setup messages were sent without an internal trade ID; original references were not persisted.'
+      );
+      telegramError =
+        'Telegram setup was sent, but its original message reference could not be linked to a trade.';
+    } else {
+      try {
+        await saveTelegramTradeOriginalMessageRefs(
+          tradeId,
+          telegramOriginalMessageRefs
+        );
+        originalMessageRefsPersisted = true;
+      } catch (error) {
+        originalMessageRefsPersisted = false;
+        console.error(
+          `Unable to persist original Telegram message references for trade ${tradeId}:`,
+          error
+        );
+        telegramError =
+          'Telegram setup was sent, but its original message reference could not be saved.';
+      }
+    }
+  }
+
+  const telegramRetryable =
+    isTradeUpdateReply &&
+    canSafelyRetryTelegramTradeUpdate(tradeReplyResults);
+
   return {
     ok: true,
     status: 200,
@@ -3750,6 +3967,7 @@ export async function dispatchOwnerAlerts(options: {
       emailStatus,
       telegramError,
       vipTelegramError,
+      ...(isTradeUpdateReply ? { telegramRetryable } : {}),
       emailError,
       webPushStatus: webPushResult.status,
       webPushSentCount: webPushResult.sentCount,
@@ -3757,6 +3975,9 @@ export async function dispatchOwnerAlerts(options: {
       recipientCount: emailTargetCount,
       telegramEdited,
       telegramMessageRefs: Array.from(messageRefsSet),
+      ...(originalMessageRefsPersisted !== undefined
+        ? { telegramOriginalMessageRefsPersisted: originalMessageRefsPersisted }
+        : {}),
       ...(generatedVipInviteLink ? { telegramInviteLink: generatedVipInviteLink } : {}),
       ...(telegramWelcomeDmSent ? { telegramWelcomeDmSent: true } : {}),
       ...(telegramKicked ? { telegramKicked: true } : {}),

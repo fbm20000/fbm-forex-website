@@ -11,6 +11,7 @@ import {
   getTelegramLinkTokenState,
   hashTelegramLinkToken,
 } from './telegramLinkToken.js';
+import { parseTelegramTradeOriginalMessageRef } from './telegramTradeReplies.js';
 import type {
   VipRevocationOutcome,
   VipRevocationTarget,
@@ -108,6 +109,50 @@ export function getFirebaseAdminFirestore(): Firestore {
   }
   cachedFirestore = getFirestore(app, FIREBASE_DATABASE_ID);
   return cachedFirestore;
+}
+
+export async function getTelegramTradeOriginalMessageRefs(
+  tradeId: string
+): Promise<string[]> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(tradeId)) {
+    throw new Error('Invalid shared trade ID for Telegram message lookup.');
+  }
+  const snapshot = await getFirebaseAdminFirestore()
+    .collection('telegramTradeMessageRefs')
+    .doc(tradeId)
+    .get();
+  const refs = snapshot.get('originalMessageRefs');
+  if (!Array.isArray(refs)) return [];
+  return refs.filter(
+    (ref): ref is string => parseTelegramTradeOriginalMessageRef(ref) !== null
+  );
+}
+
+export async function saveTelegramTradeOriginalMessageRefs(
+  tradeId: string,
+  refs: string[]
+): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(tradeId)) {
+    throw new Error('Invalid shared trade ID for Telegram message persistence.');
+  }
+  const parsedRefs = refs.map(parseTelegramTradeOriginalMessageRef);
+  if (
+    refs.length < 1 ||
+    refs.length > 2 ||
+    parsedRefs.some((ref) => ref === null) ||
+    new Set(parsedRefs.map((ref) => ref?.channel)).size !== parsedRefs.length
+  ) {
+    throw new Error('Invalid original Telegram trade message references.');
+  }
+
+  await getFirebaseAdminFirestore()
+    .collection('telegramTradeMessageRefs')
+    .doc(tradeId)
+    .set({
+      tradeId,
+      originalMessageRefs: refs,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
 }
 
 export class TelegramAccountLinkError extends Error {
