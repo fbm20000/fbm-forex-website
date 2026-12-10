@@ -306,7 +306,9 @@ export default function App() {
       syncing = true;
       const requestStartedAt = Date.now();
       try {
-        const response = await fetch('/api/server-time', { cache: 'no-store' });
+        const response = await fetch('/api/media-config-status', {
+          cache: 'no-store',
+        });
         if (!response.ok) {
           throw new Error(`Server clock request failed (${response.status}).`);
         }

@@ -15,6 +15,7 @@ export default {
     return jsonResponse(
       200,
       {
+        serverNowMs: Date.now(),
         cloudinaryConfigured: Boolean(getCloudinaryCredentials()),
         webPushConfigured: webPushConfig.configured,
         ...(webPushConfig.publicKey
@@ -22,7 +23,7 @@ export default {
           : {}),
       },
       {
-        'Cache-Control': 'public, max-age=30, s-maxage=60',
+        'Cache-Control': 'no-store, max-age=0',
       }
     );
   },

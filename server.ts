@@ -345,13 +345,10 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
-  app.get('/api/server-time', (_req, res) => {
-    res.set('Cache-Control', 'no-store, max-age=0');
-    res.json({ serverNowMs: Date.now() });
-  });
-
   app.get('/api/media-config-status', (_req, res) => {
+    res.set('Cache-Control', 'no-store, max-age=0');
     res.json({
+      serverNowMs: Date.now(),
       cloudinaryConfigured: Boolean(getCloudinaryCredentials()),
     });
   });
