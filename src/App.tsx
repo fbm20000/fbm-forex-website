@@ -134,10 +134,17 @@ import { disableBrowserPush, enableBrowserPush } from './utils/browserPush';
 import {
   DEFAULT_SITE_THEME_SETTINGS,
   getThemeDefinition,
+  getThemeColorsForMode,
   parseSiteThemeSettings,
+  persistSiteThemeSettings,
+  readThemeColorMode,
   resolveActiveTheme,
+  writeThemeColorMode,
 } from './utils/dynamicTheme';
-import type { SiteThemeSettings } from './utils/dynamicTheme';
+import type {
+  SiteThemeSettings,
+  ThemeColorMode,
+} from './utils/dynamicTheme';
 
 const LiveChatView = lazy(() =>
   import('./components/LiveChatView').then((module) => ({
@@ -195,6 +202,14 @@ function toMillis(val: unknown): number {
   return Date.now();
 }
 
+function getBrowserStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -220,6 +235,10 @@ export default function App() {
   );
   const [themeClockError, setThemeClockError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [colorMode, setColorMode] = useState<ThemeColorMode>(() => {
+    const storage = getBrowserStorage();
+    return storage ? readThemeColorMode(storage) : 'dark';
+  });
   const prevAdminRef = useRef(false);
 
   const themeNowMs = nowMs + (serverClockOffsetMs ?? 0);
@@ -238,23 +257,16 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    const colors = activeTheme.colors;
+    const colors = getThemeColorsForMode(activeTheme.colors, colorMode);
     const border = colors.border.replace('#', '');
     const red = parseInt(border.slice(0, 2), 16);
     const green = parseInt(border.slice(2, 4), 16);
     const blue = parseInt(border.slice(4, 6), 16);
     const luminance =
       (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
-    root.classList.remove('light');
-    root.classList.add('dark');
-    root.style.colorScheme =
-      (0.2126 * parseInt(colors.background.slice(1, 3), 16) +
-        0.7152 * parseInt(colors.background.slice(3, 5), 16) +
-        0.0722 * parseInt(colors.background.slice(5, 7), 16)) /
-        255 >
-      0.62
-        ? 'light'
-        : 'dark';
+    root.classList.toggle('light', colorMode === 'light');
+    root.classList.toggle('dark', colorMode === 'dark');
+    root.style.colorScheme = colorMode;
     root.style.setProperty('--color-accent', colors.accent);
     root.style.setProperty('--color-accent-hover', colors.accentHover);
     root.style.setProperty('--color-background', colors.background);
@@ -269,7 +281,27 @@ export default function App() {
       `rgba(${red}, ${green}, ${blue}, ${Math.min(0.52, luminance * 0.34 + 0.2)})`
     );
     root.style.setProperty('--color-button-text', colors.buttonText);
-  }, [activeTheme]);
+  }, [activeTheme, colorMode]);
+
+  useEffect(() => {
+    const storage = getBrowserStorage();
+    if (storage) writeThemeColorMode(colorMode, storage);
+  }, [colorMode]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'fbm_color_mode') {
+        const storage = getBrowserStorage();
+        if (storage) setColorMode(readThemeColorMode(storage));
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  const handleToggleColorMode = useCallback(() => {
+    setColorMode((mode) => (mode === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onSnapshot(
@@ -352,10 +384,12 @@ export default function App() {
       setThemeSaving(true);
       setThemeSaveError(null);
       try {
-        const validated = parseSiteThemeSettings(settings);
-        await setDoc(doc(db, 'siteSettings', 'theme'), {
-          ...validated,
-          updatedAt: serverTimestamp(),
+        await persistSiteThemeSettings(settings, async (validated) => {
+          await setDoc(doc(db, 'siteSettings', 'theme'), {
+            ...validated,
+            updatedAt: serverTimestamp(),
+          });
+          setSiteThemeSettings(validated);
         });
       } catch (error) {
         const message =
@@ -6920,6 +6954,8 @@ export default function App() {
         isAdmin={isAdmin}
         viewMode={effectiveViewMode}
         themeName={activeTheme.name}
+        colorMode={colorMode}
+        onToggleColorMode={handleToggleColorMode}
         themeWarning={
           Boolean(themeLoadError) ||
           (siteThemeSettings.mode !== 'manual' && Boolean(themeClockError))
@@ -6952,6 +6988,7 @@ export default function App() {
             ownerEmail={firebaseUser?.email ?? ADMIN_EMAIL}
             themeSettings={siteThemeSettings}
             activeTheme={activeTheme}
+            colorMode={colorMode}
             themeSaving={themeSaving}
             themeSaveError={themeSaveError}
             themeLoadError={themeLoadError}

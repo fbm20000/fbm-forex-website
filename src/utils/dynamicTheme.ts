@@ -18,6 +18,7 @@ export interface ThemeDefinition {
 
 export type ThemeMode = 'manual' | 'monthly' | 'scheduled';
 export type ThemeRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
+export type ThemeColorMode = 'dark' | 'light';
 
 export interface SiteThemeSettings {
   schemaVersion: 1;
@@ -230,6 +231,174 @@ function contrastRatio(first: string, second: string): number {
     (Math.max(firstLuminance, secondLuminance) + 0.05) /
     (Math.min(firstLuminance, secondLuminance) + 0.05)
   );
+}
+
+function scaleHexColor(color: string, factor: number): string {
+  const channels = color
+    .slice(1)
+    .match(/../g)
+    ?.map((channel) => Math.round(parseInt(channel, 16) * factor));
+  if (!channels || channels.length !== 3) {
+    throw new TypeError('Theme colors must be six-digit hex values.');
+  }
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+}
+
+export function getThemeColorsForMode(
+  colors: ThemeColors,
+  mode: ThemeColorMode
+): ThemeColors {
+  if (mode === 'dark') return { ...colors };
+
+  const lightSurfaces = ['#F4F2ED', '#FFFFFF', '#FBFAF7'];
+  let factor = 1;
+  let accent = colors.accent;
+  let accentHover = colors.accentHover;
+  let buttonText = colors.buttonText;
+
+  while (factor >= 0.05) {
+    accent = scaleHexColor(colors.accent, factor);
+    accentHover = scaleHexColor(colors.accentHover, factor);
+    const blackContrast = Math.min(
+      contrastRatio('#11110F', accent),
+      contrastRatio('#11110F', accentHover)
+    );
+    const whiteContrast = Math.min(
+      contrastRatio('#FFFFFF', accent),
+      contrastRatio('#FFFFFF', accentHover)
+    );
+    if (
+      Math.min(
+        ...lightSurfaces.map((surface) => contrastRatio(accent, surface)),
+        ...lightSurfaces.map((surface) => contrastRatio(accentHover, surface))
+      ) >= 4.5 &&
+      Math.max(blackContrast, whiteContrast) >= 4.5
+    ) {
+      buttonText = blackContrast >= whiteContrast ? '#11110F' : '#FFFFFF';
+      break;
+    }
+    factor -= 0.02;
+  }
+
+  return {
+    ...colors,
+    accent,
+    accentHover,
+    background: lightSurfaces[0],
+    surface: lightSurfaces[1],
+    surfaceElevated: lightSurfaces[2],
+    text: '#201D17',
+    muted: '#6B665B',
+    border: scaleHexColor(colors.border, Math.max(factor, 0.35)),
+    buttonText,
+  };
+}
+
+export function getThemePreviewId(settings: SiteThemeSettings): string {
+  if (settings.mode === 'scheduled') return settings.scheduledTheme.themeId;
+  if (settings.mode === 'monthly') {
+    return settings.monthlyRotation.themeIds[0] ?? settings.manualThemeId;
+  }
+  return settings.manualThemeId;
+}
+
+export function selectThemePreset(
+  settings: SiteThemeSettings,
+  themeId: string
+): SiteThemeSettings {
+  if (!isThemeId(themeId)) throw new RangeError(`Unknown theme: ${themeId}`);
+  return { ...settings, manualThemeId: themeId };
+}
+
+export interface ThemeSelection {
+  settings: SiteThemeSettings;
+  previewThemeId: string;
+}
+
+export function selectThemePresetForPreview(
+  settings: SiteThemeSettings,
+  themeId: string
+): ThemeSelection {
+  return {
+    settings: selectThemePreset(settings, themeId),
+    previewThemeId: themeId,
+  };
+}
+
+export function selectCustomThemeColor(
+  settings: SiteThemeSettings,
+  key: keyof ThemeColors,
+  value: string
+): SiteThemeSettings {
+  if (!isColor(value)) {
+    throw new TypeError('Custom theme colors must be six-digit hex values.');
+  }
+  const source = getThemeDefinition(settings.manualThemeId, settings.customTheme);
+  const customTheme =
+    settings.manualThemeId === 'custom'
+      ? settings.customTheme
+      : {
+          id: 'custom',
+          name: `${source.name} Custom`,
+          colors: { ...source.colors },
+        };
+  return {
+    ...settings,
+    manualThemeId: 'custom',
+    customTheme: {
+      ...customTheme,
+      colors: { ...customTheme.colors, [key]: value.toUpperCase() },
+    },
+  };
+}
+
+export function selectCustomThemeColorForPreview(
+  settings: SiteThemeSettings,
+  key: keyof ThemeColors,
+  value: string
+): ThemeSelection {
+  return {
+    settings: selectCustomThemeColor(settings, key, value),
+    previewThemeId: 'custom',
+  };
+}
+
+export interface ThemeColorModeStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export const THEME_COLOR_MODE_STORAGE_KEY = 'fbm_color_mode';
+
+export function readThemeColorMode(
+  storage: Pick<ThemeColorModeStorage, 'getItem'>
+): ThemeColorMode {
+  try {
+    return storage.getItem(THEME_COLOR_MODE_STORAGE_KEY) === 'light'
+      ? 'light'
+      : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export function writeThemeColorMode(
+  mode: ThemeColorMode,
+  storage: Pick<ThemeColorModeStorage, 'setItem'>
+): void {
+  try {
+    storage.setItem(THEME_COLOR_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Keep the current in-memory preference if browser storage is unavailable.
+  }
+}
+
+export async function persistSiteThemeSettings(
+  settings: SiteThemeSettings,
+  persist: (validated: SiteThemeSettings) => Promise<void>
+): Promise<void> {
+  const validated = parseSiteThemeSettings(settings);
+  await persist(validated);
 }
 
 function parseLocalDateTime(value: string): LocalDateTimeParts | null {

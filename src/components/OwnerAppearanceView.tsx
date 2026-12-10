@@ -4,10 +4,15 @@ import {
   DEFAULT_SITE_THEME_SETTINGS,
   THEME_PRESETS,
   getThemeDefinition,
+  getThemeColorsForMode,
+  getThemePreviewId,
+  selectCustomThemeColorForPreview,
+  selectThemePresetForPreview,
   validateThemeSettings,
 } from '../utils/dynamicTheme';
 import type {
   SiteThemeSettings,
+  ThemeColorMode,
   ThemeColors,
   ThemeDefinition,
   ThemeMode,
@@ -16,6 +21,7 @@ import type {
 interface OwnerAppearanceViewProps {
   settings: SiteThemeSettings;
   activeTheme: ThemeDefinition;
+  colorMode: ThemeColorMode;
   isSaving: boolean;
   saveError: string | null;
   loadError: string | null;
@@ -61,13 +67,23 @@ function themeStyle(colors: ThemeColors): React.CSSProperties {
     '--color-text': colors.text,
     '--color-muted': colors.muted,
     '--color-border-accent': colors.border,
+    '--color-border': `color-mix(in srgb, ${colors.border} 18%, transparent)`,
+    '--color-border-strong': `color-mix(in srgb, ${colors.border} 40%, transparent)`,
     '--color-button-text': colors.buttonText,
+    '--fbm-canvas': colors.background,
+    '--fbm-surface': colors.surface,
+    '--fbm-card': colors.surfaceElevated,
+    '--fbm-gold': colors.accent,
+    '--fbm-gold-soft': colors.accentHover,
+    '--fbm-text': colors.text,
+    '--fbm-text-muted': colors.muted,
   } as React.CSSProperties;
 }
 
 export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
   settings,
   activeTheme,
+  colorMode,
   isSaving,
   saveError,
   loadError,
@@ -76,12 +92,16 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
   onRestoreDefault,
 }) => {
   const [draft, setDraft] = useState(settings);
+  const [previewThemeId, setPreviewThemeId] = useState(() =>
+    getThemePreviewId(settings)
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
+    setPreviewThemeId(getThemePreviewId(settings));
   }, [settings]);
 
   const options = useMemo(
@@ -89,84 +109,55 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
     [draft.customTheme]
   );
   const previewTheme = useMemo(() => {
-    if (draft.manualThemeId === 'custom') {
-      return getThemeDefinition('custom', draft.customTheme);
-    }
-    const previewId =
-      draft.mode === 'scheduled'
-        ? draft.scheduledTheme.themeId
-        : draft.mode === 'monthly'
-          ? draft.monthlyRotation.themeIds[0] ?? draft.manualThemeId
-          : draft.manualThemeId;
-    return getThemeDefinition(previewId, draft.customTheme);
-  }, [draft]);
+    return getThemeDefinition(previewThemeId, draft.customTheme);
+  }, [draft.customTheme, previewThemeId]);
   const editorTheme = useMemo(
     () => getThemeDefinition(draft.manualThemeId, draft.customTheme),
     [draft.customTheme, draft.manualThemeId]
   );
 
   const updateThemeColors = (key: keyof ThemeColors, value: string) => {
-    setDraft((current) => {
-      const source = getThemeDefinition(
-        current.manualThemeId,
-        current.customTheme
-      );
-      const customTheme =
-        current.manualThemeId === 'custom'
-          ? current.customTheme
-          : {
-              id: 'custom',
-              name: `${source.name} Custom`,
-              colors: { ...source.colors },
-            };
-      return {
-        ...current,
-        manualThemeId: 'custom',
-        customTheme: {
-          ...customTheme,
-          colors: { ...customTheme.colors, [key]: value },
-        },
-      };
-    });
+    const selection = selectCustomThemeColorForPreview(draft, key, value);
+    setDraft(selection.settings);
+    setPreviewThemeId(selection.previewThemeId);
     setValidationError(null);
   };
 
   const changeMode = (mode: ThemeMode) => {
     setDraft((current) => ({ ...current, mode }));
+    setPreviewThemeId(getThemePreviewId({ ...draft, mode }));
     setValidationError(null);
   };
 
   const toggleMonthlyTheme = (themeId: string) => {
-    setDraft((current) => {
-      const currentIds = current.monthlyRotation.themeIds;
-      const themeIds = currentIds.includes(themeId)
-        ? currentIds.filter((id) => id !== themeId)
-        : [...currentIds, themeId];
-      return {
-        ...current,
-        monthlyRotation: { ...current.monthlyRotation, themeIds },
-      };
-    });
+    const currentIds = draft.monthlyRotation.themeIds;
+    const themeIds = currentIds.includes(themeId)
+      ? currentIds.filter((id) => id !== themeId)
+      : [...currentIds, themeId];
+    setDraft((current) => ({
+      ...current,
+      monthlyRotation: { ...current.monthlyRotation, themeIds },
+    }));
+    setPreviewThemeId(
+      themeIds[0] ?? draft.manualThemeId
+    );
     setValidationError(null);
   };
 
   const moveMonthlyTheme = (themeId: string, direction: 'up' | 'down') => {
-    setDraft((current) => {
-      const themeIds = [...current.monthlyRotation.themeIds];
-      const index = themeIds.indexOf(themeId);
-      const nextIndex = index + (direction === 'up' ? -1 : 1);
-      if (index < 0 || nextIndex < 0 || nextIndex >= themeIds.length) {
-        return current;
-      }
-      [themeIds[index], themeIds[nextIndex]] = [
-        themeIds[nextIndex],
-        themeIds[index],
-      ];
-      return {
-        ...current,
-        monthlyRotation: { ...current.monthlyRotation, themeIds },
-      };
-    });
+    const themeIds = [...draft.monthlyRotation.themeIds];
+    const index = themeIds.indexOf(themeId);
+    const nextIndex = index + (direction === 'up' ? -1 : 1);
+    if (index < 0 || nextIndex < 0 || nextIndex >= themeIds.length) return;
+    [themeIds[index], themeIds[nextIndex]] = [
+      themeIds[nextIndex],
+      themeIds[index],
+    ];
+    setDraft((current) => ({
+      ...current,
+      monthlyRotation: { ...current.monthlyRotation, themeIds },
+    }));
+    setPreviewThemeId(themeIds[0]);
   };
 
   const handleApply = async () => {
@@ -287,10 +278,12 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
                     key={preset.id}
                     type="button"
                     onClick={() => {
-                      setDraft((current) => ({
-                        ...current,
-                        manualThemeId: preset.id,
-                      }));
+                      const selection = selectThemePresetForPreview(
+                        draft,
+                        preset.id
+                      );
+                      setDraft(selection.settings);
+                      setPreviewThemeId(selection.previewThemeId);
                       setValidationError(null);
                     }}
                     aria-pressed={selected}
@@ -346,7 +339,8 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
                     : `${editorTheme.name} Custom`
                 }
                 maxLength={40}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const name = event.target.value;
                   setDraft((current) => {
                     const source = getThemeDefinition(
                       current.manualThemeId,
@@ -357,15 +351,17 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
                       manualThemeId: 'custom',
                       customTheme: {
                         id: 'custom',
-                        name: event.target.value,
+                        name,
                         colors:
                           current.manualThemeId === 'custom'
                             ? current.customTheme.colors
                             : { ...source.colors },
                       },
                     };
-                  })
-                }
+                  });
+                  setPreviewThemeId('custom');
+                  setValidationError(null);
+                }}
                 className="mt-1.5 min-h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
               />
             </label>
@@ -439,12 +435,12 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
                 Theme to use
                 <select
                   value={draft.manualThemeId}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      manualThemeId: event.target.value,
-                    }))
-                  }
+                  onChange={(event) => {
+                    const themeId = event.target.value;
+                    const selection = selectThemePresetForPreview(draft, themeId);
+                    setDraft(selection.settings);
+                    setPreviewThemeId(selection.previewThemeId);
+                  }}
                   className="mt-1.5 min-h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-text)]"
                 >
                   {options.map((theme) => (
@@ -553,9 +549,11 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
                     Theme to activate
                     <select
                       value={draft.scheduledTheme.themeId}
-                      onChange={(event) =>
-                        updateScheduled('themeId', event.target.value)
-                      }
+                      onChange={(event) => {
+                        const themeId = event.target.value;
+                        updateScheduled('themeId', themeId);
+                        setPreviewThemeId(themeId);
+                      }}
                       className="mt-1.5 min-h-10 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 text-sm text-[var(--color-text)]"
                     >
                       {options.map((theme) => (
@@ -673,7 +671,9 @@ export const OwnerAppearanceView: React.FC<OwnerAppearanceViewProps> = ({
             <div
               className="space-y-3 rounded-md border p-4"
               style={{
-                ...themeStyle(previewTheme.colors),
+                ...themeStyle(
+                  getThemeColorsForMode(previewTheme.colors, colorMode)
+                ),
                 background: 'var(--color-background)',
                 borderColor: 'var(--color-border-accent)',
                 color: 'var(--color-text)',

@@ -14,6 +14,8 @@ import {
   PanelLeftOpen,
   Plus,
   Share2,
+  Moon,
+  Sun,
   User,
   X,
 } from 'lucide-react';
@@ -26,7 +28,9 @@ interface TopBarProps {
   isAdmin: boolean;
   viewMode: 'public' | 'owner';
   themeName: string;
+  colorMode: 'dark' | 'light';
   themeWarning: boolean;
+  onToggleColorMode: () => void;
   onSetViewMode: (mode: 'public' | 'owner') => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenShareTrade: () => void;
@@ -64,7 +68,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   isAdmin,
   viewMode,
   themeName,
+  colorMode,
   themeWarning,
+  onToggleColorMode,
   onSetViewMode,
   onOpenAuth,
   onOpenShareTrade,
@@ -308,6 +314,21 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Palette aria-hidden="true" />
             <span>{themeWarning ? 'Theme sync issue' : themeName}</span>
           </div>
+          <button
+            type="button"
+            onClick={onToggleColorMode}
+            aria-label={`Switch to ${colorMode === 'dark' ? 'light' : 'dark'} mode`}
+            aria-pressed={colorMode === 'light'}
+            title={`Switch to ${colorMode === 'dark' ? 'light' : 'dark'} mode`}
+            className="fbm-color-mode-toggle"
+          >
+            {colorMode === 'dark' ? (
+              <Sun aria-hidden="true" />
+            ) : (
+              <Moon aria-hidden="true" />
+            )}
+            <span>{colorMode === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
 
           {!authReady ? (
             <div className="fbm-account-skeleton" aria-label="Loading account" />

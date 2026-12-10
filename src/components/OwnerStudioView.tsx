@@ -93,12 +93,17 @@ import { ScheduledCampaignsPanel } from './ScheduledCampaignsPanel';
 import { ShareRecapCardData } from '../utils/shareCardCanvas';
 import { TradeTimelineList } from './TradeTimelineList';
 import { OwnerAppearanceView } from './OwnerAppearanceView';
-import type { SiteThemeSettings, ThemeDefinition } from '../utils/dynamicTheme';
+import type {
+  SiteThemeSettings,
+  ThemeColorMode,
+  ThemeDefinition,
+} from '../utils/dynamicTheme';
 
 interface OwnerStudioViewProps {
   ownerEmail: string;
   themeSettings: SiteThemeSettings;
   activeTheme: ThemeDefinition;
+  colorMode: ThemeColorMode;
   themeSaving: boolean;
   themeSaveError: string | null;
   themeLoadError: string | null;
@@ -456,6 +461,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   ownerEmail,
   themeSettings,
   activeTheme,
+  colorMode,
   themeSaving,
   themeSaveError,
   themeLoadError,
@@ -1734,6 +1740,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
           <OwnerAppearanceView
             settings={themeSettings}
             activeTheme={activeTheme}
+            colorMode={colorMode}
             isSaving={themeSaving}
             saveError={themeSaveError}
             loadError={themeLoadError}
