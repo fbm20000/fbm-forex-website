@@ -23,6 +23,8 @@ import {
   setupTelegramWebhook,
   type DispatchPayload,
 } from './server/shared/telegram.ts';
+import { handleMacroAlertRequest } from './server/shared/macroAlertScheduler.ts';
+import { getRegisteredUserCount } from './server/shared/registeredUsers.ts';
 
 dotenv.config();
 
@@ -845,6 +847,19 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/alert-config-status', requireOwnerAuth, async (req, res) => {
+    if (req.query.registeredUsers === '1') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      try {
+        const registeredUsers = await getRegisteredUserCount();
+        res.json({ registeredUsers });
+      } catch (error) {
+        console.error('Registered Users count request failed:', error);
+        res.status(500).json({
+          error: 'Unable to load Registered Users count.',
+        });
+      }
+      return;
+    }
     const forceRefresh = req.query.refresh === '1';
     const payload = await getOwnerAlertConfigStatus(forceRefresh);
     res.json(payload);
@@ -869,6 +884,43 @@ async function startServer(): Promise<void> {
       },
     });
     res.status(result.status).json(result.body);
+  });
+
+  app.all('/api/dispatch-alerts', async (req, res, next) => {
+    if (!req.query.macro) {
+      next();
+      return;
+    }
+
+    try {
+      const headers = new Headers();
+      const authorization = req.headers.authorization;
+      const schedulerSecret = req.headers['x-macro-scheduler-secret'];
+      if (authorization) headers.set('authorization', authorization);
+      if (typeof schedulerSecret === 'string') {
+        headers.set('x-macro-scheduler-secret', schedulerSecret);
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        headers.set('content-type', 'application/json');
+      }
+      const requestUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+      const body =
+        req.method === 'GET' || req.method === 'HEAD'
+          ? undefined
+          : JSON.stringify(req.body || {});
+      const response = await handleMacroAlertRequest(
+        new Request(requestUrl, {
+          method: req.method,
+          headers,
+          ...(body ? { body } : {}),
+        })
+      );
+      res.status(response.status);
+      response.headers.forEach((value, key) => res.setHeader(key, value));
+      res.send(await response.text());
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.post('/api/dispatch-alerts', requireOwnerAuth, async (req: AuthedRequest, res) => {

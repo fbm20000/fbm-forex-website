@@ -9,6 +9,7 @@ import {
   setupTelegramWebhook,
 } from '../server/shared/telegram.js';
 import { getFirebaseAdminFirestore } from '../server/shared/firebaseAdmin.js';
+import { getRegisteredUserCount } from '../server/shared/registeredUsers.js';
 import { getWebPushPublicConfig } from '../server/shared/webPush.js';
 
 export default {
@@ -25,6 +26,23 @@ export default {
     }
 
     const url = new URL(req.url);
+    if (req.method === 'GET' && url.searchParams.get('registeredUsers') === '1') {
+      try {
+        const registeredUsers = await getRegisteredUserCount();
+        return jsonResponse(
+          200,
+          { registeredUsers },
+          { 'Cache-Control': 'private, no-store' }
+        );
+      } catch (err) {
+        console.error('Registered Users count request failed:', err);
+        return jsonResponse(
+          500,
+          { error: 'Unable to load Registered Users count.' },
+          { 'Cache-Control': 'private, no-store' }
+        );
+      }
+    }
 
     if (req.method === 'POST') {
       const parsed = await parseJsonBody<{

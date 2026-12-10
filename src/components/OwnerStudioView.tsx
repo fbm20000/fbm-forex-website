@@ -39,7 +39,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { PRESET_SYMBOLS } from '../data/marketSeed';
-import { formatGhanaMacroTime } from '../utils/economicCalendar';
+import {
+  formatGhanaMacroTime,
+  parseGhanaDateTimeInput,
+} from '../utils/economicCalendar';
 import {
   AlertDispatch,
   AlertSubscriber,
@@ -52,6 +55,9 @@ import {
   LiveChatMessage,
   LiveChatSession,
   LiveMarketQuote,
+  MacroAlertAdminStatus,
+  MacroAlertDestination,
+  MacroAlertSettings,
   OrderSide,
   OrderType,
   OutlookTimeframe,
@@ -115,8 +121,20 @@ interface OwnerStudioViewProps {
     event: EconomicEvent,
     notifyTelegram?: boolean
   ) => Promise<void>;
+  macroAlertAdminStatus: MacroAlertAdminStatus | null;
+  macroAlertAdminLoading: boolean;
+  onRefreshMacroAlertAdmin: () => Promise<void>;
+  onSaveMacroAlertSettings: (settings: MacroAlertSettings) => Promise<void>;
+  onRetryMacroAlertDelivery: (
+    eventId: string,
+    destination: MacroAlertDestination
+  ) => Promise<void>;
+  onSendMacroAlertNow: (eventId: string) => Promise<void>;
   alertDispatches: AlertDispatch[];
   alertConfigStatus: TelegramAlertConfigStatus | null;
+  registeredUserCount: number | null;
+  registeredUserCountLoading: boolean;
+  onRefreshRegisteredUserCount: () => Promise<void>;
   liveQuotes?: Record<string, LiveMarketQuote>;
   tradeTimelines?: Record<string, TradeTimelineEvent[]>;
   soundAlertsEnabled?: boolean;
@@ -455,8 +473,17 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   calendarSyncMeta,
   onRefreshCalendar,
   onToggleEventPause,
+  macroAlertAdminStatus,
+  macroAlertAdminLoading,
+  onRefreshMacroAlertAdmin,
+  onSaveMacroAlertSettings,
+  onRetryMacroAlertDelivery,
+  onSendMacroAlertNow,
   alertDispatches,
   alertConfigStatus,
+  registeredUserCount,
+  registeredUserCountLoading,
+  onRefreshRegisteredUserCount,
   liveQuotes = {},
   tradeTimelines = {},
   soundAlertsEnabled = true,
@@ -675,6 +702,28 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [calendarHighOnly, setCalendarHighOnly] = useState(false);
   const [flagNotifyTelegram, setFlagNotifyTelegram] = useState(false);
   const [togglingEventId, setTogglingEventId] = useState<string | null>(null);
+  const [macroSettingsDraft, setMacroSettingsDraft] =
+    useState<MacroAlertSettings>({
+      enabled: false,
+      destinations: { PUBLIC: true, VIP_1: true, VIP_2: true },
+    });
+  const [macroSettingsDirty, setMacroSettingsDirty] = useState(false);
+  const [macroSettingsSaving, setMacroSettingsSaving] = useState(false);
+  const [macroSettingsError, setMacroSettingsError] = useState<string | null>(
+    null
+  );
+  const [macroRetryingDelivery, setMacroRetryingDelivery] = useState<
+    string | null
+  >(null);
+  const [macroManualSendingEventId, setMacroManualSendingEventId] = useState<
+    string | null
+  >(null);
+
+  useEffect(() => {
+    if (macroAlertAdminStatus && !macroSettingsDirty) {
+      setMacroSettingsDraft(macroAlertAdminStatus.settings);
+    }
+  }, [macroAlertAdminStatus, macroSettingsDirty]);
 
   // Market Outlook composer / editor state
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
@@ -1366,7 +1415,11 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       setEvtError('Event title (3+ chars) and scheduled time are required.');
       return;
     }
-    const iso = new Date(evtTime).toISOString();
+    const iso = parseGhanaDateTimeInput(evtTime);
+    if (!iso) {
+      setEvtError('Enter a valid release date and time in Ghana time (GMT).');
+      return;
+    }
     setEvtError(null);
     setEvtSaving(true);
     try {
@@ -1386,6 +1439,57 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       setEvtPrevious('');
     } finally {
       setEvtSaving(false);
+    }
+  };
+
+  const handleSaveMacroAlertSettings = async () => {
+    setMacroSettingsSaving(true);
+    setMacroSettingsError(null);
+    try {
+      await onSaveMacroAlertSettings(macroSettingsDraft);
+      setMacroSettingsDirty(false);
+    } catch (error) {
+      setMacroSettingsError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to save macro alert settings.'
+      );
+    } finally {
+      setMacroSettingsSaving(false);
+    }
+  };
+
+  const handleRetryMacroDelivery = async (
+    eventId: string,
+    destination: MacroAlertDestination
+  ) => {
+    const key = `${eventId}:${destination}`;
+    setMacroRetryingDelivery(key);
+    setMacroSettingsError(null);
+    try {
+      await onRetryMacroAlertDelivery(eventId, destination);
+    } catch (error) {
+      setMacroSettingsError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to retry macro alert delivery.'
+      );
+    } finally {
+      setMacroRetryingDelivery(null);
+    }
+  };
+
+  const handleManualMacroSend = async (eventId: string) => {
+    setMacroManualSendingEventId(eventId);
+    setMacroSettingsError(null);
+    try {
+      await onSendMacroAlertNow(eventId);
+    } catch (error) {
+      setMacroSettingsError(
+        error instanceof Error ? error.message : 'Unable to send this macro alert.'
+      );
+    } finally {
+      setMacroManualSendingEventId(null);
     }
   };
 
@@ -1598,7 +1702,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         </div>
 
         {/* KPI Overview Strip */}
-        <div className="fbm-owner-overview grid grid-cols-2 lg:grid-cols-4 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
+        <div className="fbm-owner-overview grid grid-cols-2 lg:grid-cols-5 border border-[#1E2532] bg-[#0D1118] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#1E2532]">
           <div className="p-5">
             <div className="flex items-center justify-between text-xs text-[#8B97A8]">
               <span>Live Published Trades</span>
@@ -1645,6 +1749,34 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
             </div>
             <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-white">
               {alertDispatches.filter((d) => d.telegramStatus === 'sent').length}
+            </div>
+          </div>
+
+          <div className="p-5">
+            <div className="flex items-center justify-between text-xs text-[#8B97A8]">
+              <span>Registered Users</span>
+              <button
+                type="button"
+                onClick={() => void onRefreshRegisteredUserCount()}
+                disabled={registeredUserCountLoading}
+                aria-label="Refresh registered user count"
+                title="Refresh count"
+                className="rounded p-1 text-[#3B82F6] hover:bg-[#131924] disabled:cursor-wait disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    registeredUserCountLoading ? 'animate-spin' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+            <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-white">
+              {registeredUserCount === null
+                ? registeredUserCountLoading
+                  ? '…'
+                  : '—'
+                : registeredUserCount.toLocaleString()}
             </div>
           </div>
         </div>
@@ -4558,6 +4690,284 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         {/* TAB 4: ECONOMIC CALENDAR MANAGER */}
         {activeTab === 'calendar' && (
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-12 border border-[#1E2532] bg-[#0D1118] rounded-lg p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    Scheduled Telegram Macro Alerts
+                  </h2>
+                  <p className="text-[11px] text-[#8B97A8] mt-1">
+                    Server-side delivery runs independently of this page. Event schedules use Ghana time (GMT).
+                  </p>
+                  <p className="text-[11px] text-[#8B97A8] mt-1">
+                    {macroAlertAdminStatus?.lastSchedulerRunAt
+                      ? `Last scheduler check: ${formatGhanaMacroTime(
+                          new Date(
+                            macroAlertAdminStatus.lastSchedulerRunAt
+                          ).toISOString()
+                        )}`
+                      : 'No server scheduler check has been recorded yet.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshMacroAlertAdmin()}
+                    disabled={macroAlertAdminLoading}
+                    className="px-3 py-1.5 text-xs font-medium text-[#C5D0DF] hover:text-white bg-[#131924] border border-[#1E2532] rounded cursor-pointer disabled:opacity-50"
+                  >
+                    {macroAlertAdminLoading ? 'Refreshing...' : 'Refresh Status'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveMacroAlertSettings()}
+                    disabled={
+                      !macroSettingsDirty ||
+                      macroSettingsSaving ||
+                      macroAlertAdminLoading
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white rounded cursor-pointer disabled:opacity-50"
+                  >
+                    {macroSettingsSaving ? 'Saving...' : 'Save Settings'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-4 border-t border-[#18202C]">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={macroSettingsDraft.enabled}
+                        disabled={macroSettingsSaving || macroAlertAdminLoading}
+                        onChange={(event) => {
+                          setMacroSettingsDraft((current) => ({
+                            ...current,
+                            enabled: event.target.checked,
+                          }));
+                          setMacroSettingsDirty(true);
+                        }}
+                        className="accent-[#3B82F6]"
+                      />
+                      Automatic Macro Alerts
+                    </label>
+                    <span
+                      className={
+                        macroSettingsDraft.enabled
+                          ? 'text-[11px] font-semibold text-[#10B981]'
+                          : 'text-[11px] font-semibold text-[#8B97A8]'
+                      }
+                    >
+                      {macroSettingsDraft.enabled ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8B97A8]">
+                    OFF stops all scheduler sends. Manual Send Now remains available.
+                  </p>
+                  <div className="space-y-2">
+                    {(
+                      [
+                        ['PUBLIC', 'Public Telegram channel'],
+                        ['VIP_1', 'VIP Telegram channel 1'],
+                        ['VIP_2', 'VIP Telegram channel 2'],
+                      ] as const
+                    ).map(([destination, label]) => {
+                      const configured =
+                        macroAlertAdminStatus?.destinationsConfigured[
+                          destination
+                        ] ?? false;
+                      return (
+                        <label
+                          key={destination}
+                          className="flex items-center justify-between gap-3 text-xs text-[#C5D0DF] cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={
+                                macroSettingsDraft.destinations[destination]
+                              }
+                              disabled={
+                                macroSettingsSaving || macroAlertAdminLoading
+                              }
+                              onChange={(event) => {
+                                setMacroSettingsDraft((current) => ({
+                                  ...current,
+                                  destinations: {
+                                    ...current.destinations,
+                                    [destination]: event.target.checked,
+                                  },
+                                }));
+                                setMacroSettingsDirty(true);
+                              }}
+                              className="accent-[#3B82F6]"
+                            />
+                            {label}
+                          </span>
+                          <span
+                            className={
+                              configured
+                                ? 'text-[#10B981]'
+                                : 'text-[#F59E0B]'
+                            }
+                          >
+                            {configured ? 'Configured' : 'Missing secret'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-xs font-semibold text-white mb-2">
+                    Upcoming alert-enabled events
+                  </h3>
+                  <div className="space-y-2">
+                    {economicEvents
+                      .filter(
+                        (event) =>
+                          (event.source === 'AUTO' || event.notifyTelegram) &&
+                          Date.parse(event.scheduledAt) > nowMs
+                      )
+                      .sort(
+                        (a, b) =>
+                          Date.parse(a.scheduledAt) -
+                          Date.parse(b.scheduledAt)
+                      )
+                      .slice(0, 5)
+                      .map((event) => (
+                        <div
+                          key={event.id}
+                          className="flex items-start justify-between gap-2 text-[11px]"
+                        >
+                          <span className="text-[#C5D0DF]">
+                            {event.title}
+                          </span>
+                          <span className="shrink-0 font-mono text-[#8B97A8]">
+                            {formatGhanaMacroTime(event.scheduledAt)}
+                          </span>
+                        </div>
+                      ))}
+                    {!economicEvents.some(
+                      (event) =>
+                        (event.source === 'AUTO' || event.notifyTelegram) &&
+                        Date.parse(event.scheduledAt) > nowMs
+                    ) && (
+                      <p className="text-[11px] text-[#6E7B8F]">
+                        No upcoming alert-enabled events.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-xs font-semibold text-white mb-2">
+                    Recent destination deliveries
+                  </h3>
+                  <div className="space-y-2 max-h-36 overflow-y-auto">
+                    {(macroAlertAdminStatus?.deliveries ?? [])
+                      .slice()
+                      .sort(
+                        (a, b) =>
+                          (b.lastAttemptAt ?? 0) - (a.lastAttemptAt ?? 0)
+                      )
+                      .slice(0, 8)
+                      .map((delivery) => {
+                        const destinationLabel =
+                          delivery.destination === 'PUBLIC'
+                            ? 'Public'
+                            : delivery.destination === 'VIP_1'
+                            ? 'VIP 1'
+                            : 'VIP 2';
+                        const retryKey = `${delivery.eventId}:${delivery.destination}`;
+                        return (
+                          <div
+                            key={retryKey}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="min-w-0 text-[#C5D0DF]">
+                              {delivery.eventTitle} · {destinationLabel}
+                            </span>
+                            <span
+                              className={
+                                delivery.deliveryMode === 'MANUAL'
+                                  ? 'text-[#60A5FA]'
+                                  : 'text-[#A78BFA]'
+                              }
+                            >
+                              {delivery.deliveryMode === 'MANUAL'
+                                ? 'MANUAL'
+                                : 'AUTOMATIC'}
+                            </span>
+                            <span
+                              className={
+                                delivery.status === 'SENT'
+                                  ? 'text-[#10B981]'
+                                  : delivery.status === 'FAILED' ||
+                                    delivery.status === 'BLOCKED'
+                                  ? 'text-[#EF4444]'
+                                  : 'text-[#F59E0B]'
+                              }
+                            >
+                              {delivery.status}
+                            </span>
+                            {delivery.retryable &&
+                              macroAlertAdminStatus?.destinationsConfigured[
+                                delivery.destination
+                              ] && (
+                              <button
+                                type="button"
+                                disabled={
+                                  macroRetryingDelivery === retryKey ||
+                                  macroAlertAdminLoading
+                                }
+                                onClick={() =>
+                                  void handleRetryMacroDelivery(
+                                    delivery.eventId,
+                                    delivery.destination
+                                  )
+                                }
+                                className="text-[#60A5FA] hover:text-white disabled:opacity-50"
+                              >
+                                {macroRetryingDelivery === retryKey
+                                  ? 'Retrying...'
+                                  : 'Retry'}
+                              </button>
+                            )}
+                            {delivery.error && (
+                              <span
+                                className="basis-full truncate text-[#8B97A8]"
+                                title={delivery.error}
+                              >
+                                {delivery.error}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    {!macroAlertAdminStatus?.deliveries.length && (
+                      <p className="text-[11px] text-[#6E7B8F]">
+                        No Telegram deliveries recorded yet.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {macroAlertAdminStatus?.lastSchedulerError && (
+                <p className="text-xs text-[#EF4444]">
+                  Scheduler error: {macroAlertAdminStatus.lastSchedulerError}
+                </p>
+              )}
+              {macroSettingsError && (
+                <p role="alert" className="text-xs text-[#EF4444]">
+                  {macroSettingsError}
+                </p>
+              )}
+            </div>
+
             <form
               onSubmit={handleEventSubmit}
               className="lg:col-span-5 border border-[#1E2532] bg-[#0D1118] rounded-lg p-5 space-y-4"
@@ -4617,7 +5027,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
 
               <div>
                 <label className="block text-[11px] text-[#8B97A8] mb-1">
-                  Scheduled Date &amp; Time (Local)
+                  Scheduled Date &amp; Time (Ghana, GMT)
                 </label>
                 <input
                   type="datetime-local"
@@ -4663,7 +5073,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     onChange={(e) => setEvtNotifyTelegram(e.target.checked)}
                     className="accent-[#3B82F6]"
                   />
-                  <span>Send Telegram macro alert on publish</span>
+                  <span>Send Telegram alert at release time</span>
                 </label>
                 <label className="flex items-center gap-2 text-xs text-[#C5D0DF] cursor-pointer">
                   <input
@@ -4757,7 +5167,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                         onChange={(e) => setFlagNotifyTelegram(e.target.checked)}
                         className="accent-[#3B82F6]"
                       />
-                      <span>Telegram on Hold Flag</span>
+                      <span>Alert flagged events at release time</span>
                     </label>
                   </div>
                 </div>
@@ -4791,6 +5201,54 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       const isManualCustom =
                         manualIdSet.has(ev.id) && !ev.id.startsWith('auto_');
                       const isBusy = togglingEventId === ev.id;
+                      const manualDestinations = (
+                        ['PUBLIC', 'VIP_1', 'VIP_2'] as MacroAlertDestination[]
+                      ).filter(
+                        (destination) =>
+                          macroAlertAdminStatus?.settings.destinations[
+                            destination
+                          ] === true
+                      );
+                      const destinationSelectionDirty =
+                        macroAlertAdminStatus !== null &&
+                        (
+                          [
+                            'PUBLIC',
+                            'VIP_1',
+                            'VIP_2',
+                          ] as MacroAlertDestination[]
+                        ).some(
+                          (destination) =>
+                            macroSettingsDraft.destinations[destination] !==
+                            macroAlertAdminStatus.settings.destinations[
+                              destination
+                            ]
+                        );
+                      const eventDeliveries =
+                        macroAlertAdminStatus?.deliveries.filter(
+                          (delivery) => delivery.eventId === ev.id
+                        ) ?? [];
+                      const alreadySentToAllSelected =
+                        manualDestinations.length > 0 &&
+                        manualDestinations.every((destination) =>
+                          eventDeliveries.some(
+                            (delivery) =>
+                              delivery.destination === destination &&
+                              delivery.status === 'SENT'
+                          )
+                        );
+                      const manualSendEligible =
+                        macroAlertAdminStatus !== null &&
+                        manualDestinations.length > 0 &&
+                        !ev.actual &&
+                        Date.parse(ev.scheduledAt) >= nowMs - 15 * 60_000;
+                      const hasConfiguredManualDestination =
+                        manualDestinations.some(
+                          (destination) =>
+                            macroAlertAdminStatus?.destinationsConfigured[
+                              destination
+                            ] === true
+                        );
                       const actualClass =
                         ev.actualTone === 'BEAT'
                           ? 'text-[#10B981]'
@@ -4849,6 +5307,35 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
+                            {manualSendEligible && (
+                              <button
+                                type="button"
+                                disabled={
+                                  !hasConfiguredManualDestination ||
+                                  destinationSelectionDirty ||
+                                  macroAlertAdminLoading ||
+                                  macroManualSendingEventId !== null ||
+                                  alreadySentToAllSelected
+                                }
+                                onClick={() =>
+                                  void handleManualMacroSend(ev.id)
+                                }
+                                title={
+                                  destinationSelectionDirty
+                                    ? 'Save destination selections before sending.'
+                                    : undefined
+                                }
+                                className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] border border-[#3B82F6] rounded cursor-pointer disabled:opacity-50"
+                              >
+                                {macroManualSendingEventId === ev.id
+                                  ? 'Sending...'
+                                  : alreadySentToAllSelected
+                                  ? 'Already delivered'
+                                  : hasConfiguredManualDestination
+                                  ? 'Manual Send Now'
+                                  : 'No channel configured'}
+                              </button>
+                            )}
                             {onToggleEventPause && (
                               <button
                                 type="button"

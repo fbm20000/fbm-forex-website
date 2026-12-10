@@ -86,6 +86,9 @@ import {
   LiveChatSession,
   LiveChatStatus,
   LiveMarketQuote,
+  MacroAlertAdminStatus,
+  MacroAlertDestination,
+  MacroAlertSettings,
   OrderSide,
   OrderType,
   OutlookTimeframe,
@@ -308,6 +311,14 @@ export default function App() {
   >({});
   const [alertConfigStatus, setAlertConfigStatus] =
     useState<TelegramAlertConfigStatus | null>(null);
+  const [registeredUserCount, setRegisteredUserCount] = useState<number | null>(
+    null
+  );
+  const [registeredUserCountLoading, setRegisteredUserCountLoading] =
+    useState(false);
+  const [macroAlertAdminStatus, setMacroAlertAdminStatus] =
+    useState<MacroAlertAdminStatus | null>(null);
+  const [macroAlertAdminLoading, setMacroAlertAdminLoading] = useState(false);
   const [liveTelegramStats, setLiveTelegramStats] = useState<{
     freeConfigured: boolean;
     freeMemberCount: number | null;
@@ -1151,6 +1162,8 @@ export default function App() {
                 ? (data.actualTone as EconomicEventTone)
                 : undefined,
             pauseTrading: Boolean(data.pauseTrading),
+            notifyTelegram: data.notifyTelegram !== false,
+            includeWebsiteLink: data.includeWebsiteLink === true,
             updatedAt: toMillis(data.updatedAt),
             source: 'OWNER',
           };
@@ -3344,6 +3357,204 @@ export default function App() {
       showToast('Unable to check Telegram alert configuration status.');
     }
   }, [firebaseUser, isAdmin, showToast]);
+
+  const handleRefreshRegisteredUserCount = useCallback(async () => {
+    if (!firebaseUser || !isAdmin) return;
+    setRegisteredUserCountLoading(true);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const response = await fetch(
+        '/api/alert-config-status?registeredUsers=1',
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const responseBody = await response.text();
+      let payload: { registeredUsers?: unknown; error?: unknown };
+      try {
+        payload = JSON.parse(responseBody) as typeof payload;
+      } catch {
+        throw new Error('The server returned an invalid Registered Users response.');
+      }
+      if (!response.ok) {
+        throw new Error(
+          typeof payload.error === 'string'
+            ? payload.error
+            : `Registered Users request failed (HTTP ${response.status}).`
+        );
+      }
+      if (
+        typeof payload.registeredUsers !== 'number' ||
+        !Number.isSafeInteger(payload.registeredUsers) ||
+        payload.registeredUsers < 0
+      ) {
+        throw new Error('The server returned an invalid Registered Users count.');
+      }
+      setRegisteredUserCount(payload.registeredUsers);
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load Registered Users count.'
+      );
+    } finally {
+      setRegisteredUserCountLoading(false);
+    }
+  }, [firebaseUser, isAdmin, showToast]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setRegisteredUserCount(null);
+      setRegisteredUserCountLoading(false);
+      return;
+    }
+    if (effectiveViewMode === 'owner') {
+      void handleRefreshRegisteredUserCount();
+    }
+  }, [effectiveViewMode, handleRefreshRegisteredUserCount, isAdmin]);
+
+  const requestMacroAlertAdmin = useCallback(
+    async (
+      body?: Record<string, unknown>
+    ): Promise<
+      MacroAlertAdminStatus & {
+        manualSend?: { attempted: number; sent: number };
+      }
+    > => {
+      if (!firebaseUser || !isAdmin) {
+        throw new Error('Owner authorization is required for macro alert settings.');
+      }
+      const token = await firebaseUser.getIdToken();
+      const response = await fetch('/api/dispatch-alerts?macro=admin', {
+        method: body ? 'POST' : 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const raw = await response.text();
+      let payload: MacroAlertAdminStatus & {
+        error?: string;
+        manualSend?: { attempted: number; sent: number };
+      };
+      try {
+        payload = JSON.parse(raw) as MacroAlertAdminStatus & { error?: string };
+      } catch {
+        throw new Error(`Macro alert request failed (HTTP ${response.status}).`);
+      }
+      if (!response.ok) {
+        throw new Error(payload.error || `Macro alert request failed (HTTP ${response.status}).`);
+      }
+      setMacroAlertAdminStatus(payload);
+      return payload;
+    },
+    [firebaseUser, isAdmin]
+  );
+
+  const handleRefreshMacroAlertAdmin = useCallback(async () => {
+    if (!firebaseUser || !isAdmin) return;
+    setMacroAlertAdminLoading(true);
+    try {
+      await requestMacroAlertAdmin();
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : 'Unable to load macro alert status.'
+      );
+    } finally {
+      setMacroAlertAdminLoading(false);
+    }
+  }, [firebaseUser, isAdmin, requestMacroAlertAdmin, showToast]);
+
+  const handleSaveMacroAlertSettings = useCallback(
+    async (settings: MacroAlertSettings) => {
+      setMacroAlertAdminLoading(true);
+      try {
+        await requestMacroAlertAdmin({ action: 'save_settings', settings });
+        showToast('Macro alert settings saved.');
+      } catch (error) {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : 'Unable to save macro alert settings.'
+        );
+        throw error;
+      } finally {
+        setMacroAlertAdminLoading(false);
+      }
+    },
+    [requestMacroAlertAdmin, showToast]
+  );
+
+  const handleRetryMacroAlertDelivery = useCallback(
+    async (eventId: string, destination: MacroAlertDestination) => {
+      setMacroAlertAdminLoading(true);
+      try {
+        const status = await requestMacroAlertAdmin({
+          action: 'retry_delivery',
+          eventId,
+          destination,
+        });
+        const delivery = status.deliveries.find(
+          (item) =>
+            item.eventId === eventId && item.destination === destination
+        );
+        showToast(
+          delivery?.status === 'SENT'
+            ? `Macro alert delivered to ${destination}.`
+            : `Macro alert retry status: ${delivery?.status || 'unknown'}.`
+        );
+      } catch (error) {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : 'Unable to retry macro alert delivery.'
+        );
+        throw error;
+      } finally {
+        setMacroAlertAdminLoading(false);
+      }
+    },
+    [requestMacroAlertAdmin, showToast]
+  );
+
+  const handleSendMacroAlertNow = useCallback(
+    async (eventId: string) => {
+      setMacroAlertAdminLoading(true);
+      try {
+        const response = await requestMacroAlertAdmin({
+          action: 'manual_send',
+          eventId,
+        });
+        const sent = response.manualSend?.sent ?? 0;
+        showToast(
+          sent > 0
+            ? `Manual macro alert sent to ${sent} destination${sent === 1 ? '' : 's'}. Automatic setting unchanged.`
+            : 'No new alert was sent. Check delivery status; completed or uncertain sends are not duplicated.'
+        );
+      } catch (error) {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : 'Unable to send this macro alert.'
+        );
+        throw error;
+      } finally {
+        setMacroAlertAdminLoading(false);
+      }
+    },
+    [requestMacroAlertAdmin, showToast]
+  );
+
+  useEffect(() => {
+    if (!firebaseUser || !isAdmin) {
+      setMacroAlertAdminStatus(null);
+      return;
+    }
+    void handleRefreshMacroAlertAdmin();
+  }, [firebaseUser, isAdmin, handleRefreshMacroAlertAdmin]);
 
   const handleSetupTelegramWebhook = useCallback(
     async (action: 'SET_WEBHOOK' | 'DELETE_WEBHOOK' = 'SET_WEBHOOK') => {
@@ -5832,30 +6043,15 @@ export default function App() {
         ...(ev.actual ? { actual: ev.actual.slice(0, 32) } : {}),
         ...(ev.actual && ev.actualTone ? { actualTone: ev.actualTone } : {}),
         pauseTrading: Boolean(ev.pauseTrading),
+        notifyTelegram: ev.notifyTelegram !== false,
+        includeWebsiteLink: ev.includeWebsiteLink === true,
         updatedAt: serverTimestamp(),
       });
-      showToast(`Scheduled ${ev.currency} macro event`);
-
-      if (ev.notifyTelegram !== false) {
-        await dispatchTelegramPayload(
-          {
-            alertType: 'MACRO_EVENT',
-            currency: ev.currency,
-            impact: ev.impact,
-            title: ev.title,
-            scheduledAt: ev.scheduledAt,
-            forecast: ev.forecast || '',
-            previous: ev.previous || '',
-            pauseTrading: Boolean(ev.pauseTrading),
-            includeWebsiteLink: ev.includeWebsiteLink === true,
-          },
-          {
-            symbol: ev.currency,
-            fallbackHeadline: `${ev.currency} ${ev.title}`,
-          },
-          { silentWhenUnconfigured: true }
-        );
-      }
+      showToast(
+        ev.notifyTelegram !== false
+          ? `Scheduled ${ev.currency} macro event and its release-time alert`
+          : `Scheduled ${ev.currency} macro event`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
@@ -5878,6 +6074,9 @@ export default function App() {
       if (existingDoc) {
         await updateDoc(doc(db, 'economicEvents', ev.id), {
           pauseTrading: nextPause,
+          ...(nextPause
+            ? { notifyTelegram: Boolean(notifyTelegram) }
+            : {}),
           ...(ev.actual ? { actual: ev.actual.slice(0, 32) } : {}),
           ...(ev.actual && ev.actualTone
             ? { actualTone: ev.actualTone }
@@ -5900,6 +6099,8 @@ export default function App() {
             ? { actualTone: ev.actualTone }
             : {}),
           pauseTrading: nextPause,
+          notifyTelegram: Boolean(notifyTelegram),
+          includeWebsiteLink: ev.includeWebsiteLink === true,
           updatedAt: serverTimestamp(),
         });
       }
@@ -5908,25 +6109,6 @@ export default function App() {
           ? `Flagged execution hold for ${ev.currency} ${ev.title}`
           : `Cleared execution hold for ${ev.currency} ${ev.title}`
       );
-      if (nextPause && notifyTelegram) {
-        await dispatchTelegramPayload(
-          {
-            alertType: 'MACRO_EVENT',
-            currency: ev.currency,
-            impact: ev.impact,
-            title: ev.title,
-            scheduledAt: ev.scheduledAt,
-            forecast: ev.forecast || '',
-            previous: ev.previous || '',
-            pauseTrading: true,
-          },
-          {
-            symbol: ev.currency,
-            fallbackHeadline: `${ev.currency} ${ev.title}`,
-          },
-          { silentWhenUnconfigured: true }
-        );
-      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -6911,8 +7093,17 @@ export default function App() {
             calendarSyncMeta={calendarSyncMeta}
             onRefreshCalendar={() => void refreshEconomicCalendar(true)}
             onToggleEventPause={handleToggleEventPause}
+            macroAlertAdminStatus={macroAlertAdminStatus}
+            macroAlertAdminLoading={macroAlertAdminLoading}
+            onRefreshMacroAlertAdmin={handleRefreshMacroAlertAdmin}
+            onSaveMacroAlertSettings={handleSaveMacroAlertSettings}
+            onRetryMacroAlertDelivery={handleRetryMacroAlertDelivery}
+            onSendMacroAlertNow={handleSendMacroAlertNow}
             alertDispatches={alertDispatches}
             alertConfigStatus={alertConfigStatus}
+            registeredUserCount={registeredUserCount}
+            registeredUserCountLoading={registeredUserCountLoading}
+            onRefreshRegisteredUserCount={handleRefreshRegisteredUserCount}
             liveQuotes={liveQuotes}
             tradeTimelines={tradeTimelines}
             soundAlertsEnabled={soundAlertsEnabled}

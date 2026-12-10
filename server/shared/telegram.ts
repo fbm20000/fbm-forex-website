@@ -43,7 +43,6 @@ import {
   buildPublicWebPushEvent,
   sendPublicWebPush,
 } from './webPush.js';
-import { buildMacroEventAlertMessage } from './macroAlert.js';
 import {
   cleanStr,
   escapeHtml,
@@ -1797,6 +1796,16 @@ export async function dispatchOwnerAlerts(options: {
   };
 }): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
   const { ownerUser, body, requestOriginMeta } = options;
+  const requestedAlertType = cleanStr(body.alertType, 20);
+  if (requestedAlertType.toUpperCase() === 'MACRO_EVENT') {
+    return {
+      ok: false,
+      status: 409,
+      body: {
+        error: 'Macro alerts must use the scheduled macro alert endpoint.',
+      },
+    };
+  }
   const isTest = body.isTest === true || body.alertType === 'TEST';
   const rawTarget = cleanStr(body.targetChannel, 16).toUpperCase();
   const targetChannel: 'AUTO' | 'VIP_ONLY' | 'FREE_ONLY' | 'BOTH' =
@@ -1805,12 +1814,11 @@ export async function dispatchOwnerAlerts(options: {
     rawTarget === 'BOTH'
       ? rawTarget
       : 'AUTO';
-  const rawAlertType = cleanStr(body.alertType, 20) || (isTest ? 'TEST' : 'TRADE');
+  const rawAlertType = requestedAlertType || (isTest ? 'TEST' : 'TRADE');
   const alertType = [
     'TRADE',
     'DESK_POST',
     'LIVE_CHAT',
-    'MACRO_EVENT',
     'RECAP',
     'CAMPAIGN',
     'VIP_APPROVED',
@@ -2076,34 +2084,6 @@ export async function dispatchOwnerAlerts(options: {
         inline_keyboard: [[{ text: '💬 Join Live Q&A Now', url: liveChatUrl }]],
       };
     }
-  } else if (alertType === 'MACRO_EVENT') {
-    const currency = cleanStr(body.currency, 8) || 'USD';
-    const impact = cleanStr(body.impact, 12) || 'HIGH';
-    const title = cleanStr(body.title, 120);
-    const scheduledAt = cleanStr(body.scheduledAt, 40);
-    const pauseTrading = Boolean(body.pauseTrading);
-    if (!title) {
-      return {
-        ok: false,
-        status: 400,
-        body: { error: 'Macro event title is required.' },
-      };
-    }
-    headline = `Macro Alert (${currency} · ${impact}): ${title}`.slice(0, 160);
-    const macroAlert = buildMacroEventAlertMessage({
-      currency,
-      impact,
-      title,
-      scheduledAt,
-      forecast: cleanStr(body.forecast, 32),
-      previous: cleanStr(body.previous, 32),
-      pauseTrading,
-      includeWebsiteLink: body.includeWebsiteLink === true,
-      websiteUrl: baseSiteUrl,
-    });
-    htmlText = macroAlert.htmlText;
-    plainText = macroAlert.plainText;
-    replyMarkup = macroAlert.replyMarkup;
   } else if (alertType === 'RECAP') {
     const periodLabel = cleanStr(body.periodLabel, 40) || 'Weekly Performance';
     const totalClosed =

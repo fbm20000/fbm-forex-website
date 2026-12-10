@@ -29,6 +29,30 @@ export function formatGhanaMacroTime(value: string): string {
   )}:${getPart('minute')} ${dayPeriod} Ghana time`;
 }
 
+export function parseGhanaDateTimeInput(value: string): string | null {
+  const match = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
+  );
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute
+  ) {
+    return null;
+  }
+  return date.toISOString();
+}
+
 export async function fetchAutoEconomicCalendar(
   forceRefresh = false
 ): Promise<EconomicCalendarFeedResponse> {

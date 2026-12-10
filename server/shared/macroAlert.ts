@@ -43,8 +43,10 @@ export function buildMacroEventAlertMessage(input: {
   const impact = input.impact || 'HIGH';
   const title = input.title;
   const scheduledAt = formatGhanaMacroTime(input.scheduledAt);
-  const forecast = input.forecast || '—';
-  const previous = input.previous || '—';
+  const markets =
+    currency === 'USD' ? 'USD pairs and XAUUSD (Gold)' : `${currency} markets`;
+  const riskReminder =
+    'Expect volatility; keep risk controlled and avoid impulsive entries.';
   const tradingNotice = input.pauseTrading
     ? '⏸ Signals paused near release.'
     : '';
@@ -52,16 +54,18 @@ export function buildMacroEventAlertMessage(input: {
     `📅 <b>FBM FOREX · MACRO ALERT</b>`,
     `<b>${escapeHtml(currency)} · ${escapeHtml(impact)}</b>`,
     `<b>${escapeHtml(title)}</b>`,
-    `🕒 ${escapeHtml(scheduledAt)}`,
-    `Forecast: ${escapeHtml(forecast)} · Previous: ${escapeHtml(previous)}`,
+    `🕒 Scheduled release: ${escapeHtml(scheduledAt)}`,
+    `Markets to watch: ${escapeHtml(markets)}`,
+    `⚠️ Risk reminder: ${escapeHtml(riskReminder)}`,
     tradingNotice,
   ].filter(Boolean);
   const plainLines = [
     '📅 FBM FOREX · MACRO ALERT',
     `${currency} · ${impact}`,
     title,
-    `🕒 ${scheduledAt}`,
-    `Forecast: ${forecast} · Previous: ${previous}`,
+    `🕒 Scheduled release: ${scheduledAt}`,
+    `Markets to watch: ${markets}`,
+    `⚠️ Risk reminder: ${riskReminder}`,
     tradingNotice,
   ].filter(Boolean);
   const websiteUrl = input.includeWebsiteLink

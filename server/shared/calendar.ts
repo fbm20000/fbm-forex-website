@@ -61,23 +61,105 @@ function stripXmlTags(raw: string): string {
     .trim();
 }
 
-function parseFfXmlDateUtc(dateStr: string, timeStr: string): string | null {
+function getZonedWallTimeParts(
+  timestamp: number,
+  timeZone: string
+): { year: number; month: number; day: number; hour: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(timestamp));
+  const value = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: value('year'),
+    month: value('month'),
+    day: value('day'),
+    hour: value('hour'),
+    minute: value('minute'),
+  };
+}
+
+function zonedWallTimeToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string
+): string | null {
+  const wallTimeAsUtc = Date.UTC(year, month - 1, day, hour, minute);
+  let timestamp = wallTimeAsUtc;
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const parts = getZonedWallTimeParts(timestamp, timeZone);
+    const representedAsUtc = Date.UTC(
+      parts.year,
+      parts.month - 1,
+      parts.day,
+      parts.hour,
+      parts.minute
+    );
+    const nextTimestamp = wallTimeAsUtc - (representedAsUtc - timestamp);
+    if (nextTimestamp === timestamp) break;
+    timestamp = nextTimestamp;
+  }
+
+  const resolved = getZonedWallTimeParts(timestamp, timeZone);
+  if (
+    resolved.year !== year ||
+    resolved.month !== month ||
+    resolved.day !== day ||
+    resolved.hour !== hour ||
+    resolved.minute !== minute
+  ) {
+    return null;
+  }
+  return new Date(timestamp).toISOString();
+}
+
+export function parseForexFactoryDateTimeUtc(
+  dateStr: string,
+  timeStr: string
+): string | null {
   const mDate = dateStr.match(/^(\d{2})-(\d{2})-(\d{4})$/);
   if (!mDate) return null;
   const [, mm, dd, yyyy] = mDate;
-  let hours = 0;
-  let minutes = 0;
-  const mTime = timeStr.toLowerCase().match(/^(\d{1,2}):(\d{2})(am|pm)$/);
-  if (mTime) {
-    hours = Number(mTime[1]) % 12;
-    if (mTime[3] === 'pm') hours += 12;
-    minutes = Number(mTime[2]);
+  const month = Number(mm);
+  const day = Number(dd);
+  const year = Number(yyyy);
+  const mTime = timeStr.trim().toLowerCase().match(/^(\d{1,2}):(\d{2})\s*(am|pm)$/);
+  if (!mTime) return null;
+
+  const hour12 = Number(mTime[1]);
+  const minute = Number(mTime[2]);
+  if (hour12 < 1 || hour12 > 12 || minute > 59) return null;
+  const hour = (hour12 % 12) + (mTime[3] === 'pm' ? 12 : 0);
+  const validDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    validDate.getUTCFullYear() !== year ||
+    validDate.getUTCMonth() !== month - 1 ||
+    validDate.getUTCDate() !== day
+  ) {
+    return null;
   }
-  const hh = String(hours).padStart(2, '0');
-  const min = String(minutes).padStart(2, '0');
-  const iso = `${yyyy}-${mm}-${dd}T${hh}:${min}:00-05:00`;
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  return zonedWallTimeToUtc(year, month, day, hour, minute, 'America/New_York');
+}
+
+function parseProviderUtcDate(value: string): string | null {
+  if (/^\d{10,13}$/.test(value)) {
+    const numeric = Number(value);
+    const timestamp = value.length === 10 ? numeric * 1000 : numeric;
+    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+  }
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 
 async function fetchFxEmpireCalendar(): Promise<NormalizedCalendarEvent[]> {
@@ -134,13 +216,14 @@ async function fetchFxEmpireCalendar(): Promise<NormalizedCalendarEvent[]> {
         const title = cleanStr(ev.name, 120);
         if (title.length < 3) continue;
 
-        const dt = new Date(String(ev.date || ''));
-        if (Number.isNaN(dt.getTime())) continue;
+        const scheduledAt = parseProviderUtcDate(String(ev.date || ''));
+        if (!scheduledAt) continue;
+        const scheduledAtMs = Date.parse(scheduledAt);
 
-        const rawId = String(ev.id ?? `${currency}_${dt.getTime()}_${title}`)
+        const rawId = String(ev.id ?? `${currency}_${scheduledAtMs}_${title}`)
           .replace(/[^a-zA-Z0-9_-]/g, '')
           .slice(0, 48);
-        const id = `auto_${rawId || dt.getTime()}`;
+        const id = `auto_${rawId || scheduledAtMs}`;
         if (seenIds.has(id)) continue;
         seenIds.add(id);
 
@@ -160,7 +243,7 @@ async function fetchFxEmpireCalendar(): Promise<NormalizedCalendarEvent[]> {
           currency,
           impact,
           title,
-          scheduledAt: dt.toISOString(),
+          scheduledAt,
           ...(forecast ? { forecast } : {}),
           ...(previous ? { previous } : {}),
           ...(actual ? { actual, actualTone } : {}),
@@ -220,7 +303,7 @@ async function fetchFairEconomyFallbackCalendar(): Promise<
     const title = cleanStr(readTag('title'), 120);
     if (title.length < 3) continue;
 
-    const iso = parseFfXmlDateUtc(readTag('date'), readTag('time'));
+    const iso = parseForexFactoryDateTimeUtc(readTag('date'), readTag('time'));
     if (!iso) continue;
 
     const forecast = cleanStr(readTag('forecast'), 32);

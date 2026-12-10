@@ -272,9 +272,53 @@ export interface EconomicEvent {
   actualTone?: EconomicEventTone;
   reference?: string;
   pauseTrading: boolean;
+  notifyTelegram?: boolean;
+  includeWebsiteLink?: boolean;
   updatedAt: number;
   source?: 'AUTO' | 'OWNER';
   isSeedPreview?: boolean;
+}
+
+export type MacroAlertDestination = 'PUBLIC' | 'VIP_1' | 'VIP_2';
+
+export interface MacroAlertSettings {
+  enabled: boolean;
+  destinations: Record<MacroAlertDestination, boolean>;
+}
+
+export type MacroAlertDeliveryMode = 'AUTOMATIC' | 'MANUAL';
+
+export type MacroAlertDeliveryStatus =
+  | 'SENDING'
+  | 'SENT'
+  | 'FAILED'
+  | 'UNKNOWN'
+  | 'BLOCKED'
+  | 'SKIPPED';
+
+export interface MacroAlertDelivery {
+  eventId: string;
+  eventTitle: string;
+  currency: EventCurrency;
+  impact: 'HIGH' | 'MEDIUM';
+  scheduledAt: string;
+  destination: MacroAlertDestination;
+  deliveryMode: MacroAlertDeliveryMode;
+  status: MacroAlertDeliveryStatus;
+  attempts: number;
+  lastAttemptAt?: number;
+  sentAt?: number;
+  retryAt?: number;
+  retryable: boolean;
+  error?: string;
+}
+
+export interface MacroAlertAdminStatus {
+  settings: MacroAlertSettings;
+  destinationsConfigured: Record<MacroAlertDestination, boolean>;
+  deliveries: MacroAlertDelivery[];
+  lastSchedulerRunAt?: number;
+  lastSchedulerError?: string;
 }
 
 export interface AlertSubscriber {

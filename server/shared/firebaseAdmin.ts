@@ -93,9 +93,7 @@ function getServiceAccount() {
   };
 }
 
-export function getFirebaseAdminFirestore(): Firestore {
-  if (cachedFirestore) return cachedFirestore;
-
+function getFirebaseAdminApp() {
   let app = getApps().find((candidate) => candidate.name === 'fbm-telegram-link');
   if (!app) {
     const serviceAccount = getServiceAccount();
@@ -107,8 +105,27 @@ export function getFirebaseAdminFirestore(): Firestore {
       'fbm-telegram-link'
     );
   }
+  return app;
+}
+
+export function getFirebaseAdminFirestore(): Firestore {
+  if (cachedFirestore) return cachedFirestore;
+
+  const app = getFirebaseAdminApp();
   cachedFirestore = getFirestore(app, FIREBASE_DATABASE_ID);
   return cachedFirestore;
+}
+
+export async function getFirebaseAdminAccessToken(): Promise<string> {
+  const credential = getFirebaseAdminApp().options.credential;
+  if (!credential) {
+    throw new Error('Firebase Admin credentials are unavailable.');
+  }
+  const { access_token: accessToken } = await credential.getAccessToken();
+  if (!accessToken) {
+    throw new Error('Firebase Admin did not provide an access token.');
+  }
+  return accessToken;
 }
 
 export async function getTelegramTradeOriginalMessageRefs(

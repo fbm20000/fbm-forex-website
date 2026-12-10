@@ -385,7 +385,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'currency', 'impact', 'title', 'scheduledAt',
-          'forecast', 'previous', 'actual', 'actualTone', 'pauseTrading', 'updatedAt'
+          'forecast', 'previous', 'actual', 'actualTone', 'pauseTrading',
+          'notifyTelegram', 'includeWebsiteLink', 'updatedAt'
         ])
         && data.id is string && data.id == eventId && isValidId(data.id)
         && data.currency in ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'CHF', 'ALL']
@@ -397,6 +398,8 @@ service cloud.firestore {
         && (!('actual' in data) || (data.actual is string && data.actual.size() <= 32))
         && (!('actualTone' in data) || data.actualTone in ['BEAT', 'MISS', 'INLINE'])
         && data.pauseTrading is bool
+        && (!('notifyTelegram' in data) || data.notifyTelegram is bool)
+        && (!('includeWebsiteLink' in data) || data.includeWebsiteLink is bool)
         && data.updatedAt is timestamp;
     }
 

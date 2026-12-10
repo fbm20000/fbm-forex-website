@@ -74,6 +74,70 @@ Without all three variables, the app reports push as unconfigured and users
 cannot subscribe. Firebase Admin Firestore must also be initialized with write
 access to `webPushSubscriptions` and read access to user alert preferences.
 
+## Scheduled Macro Telegram Alerts
+
+Automatic release alerts are OFF by default. The Owner Studio calendar tab has a
+separate **Automatic Macro Alerts** toggle; manual **Send Now** actions remain
+available while it is OFF. To send alerts to the selected channels, configure
+these server-side environment variables in Vercel:
+
+- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the public channel.
+- `TELEGRAM_VIP_CHAT_ID` and `TELEGRAM_VIP_CHAT_ID_2` for the two VIP channels.
+- `MACRO_SCHEDULER_SECRET`: a long, unique secret used to authenticate the scheduler.
+
+The deployed server also needs its existing Firebase Admin service-account
+configuration for `economicEvents`, `macroAlertSettings`, and
+`macroAlertDeliveries`. The service account also needs the
+`firebaseauth.users.get` IAM permission for the owner-only Registered Users
+count; the count query does not request or return user records.
+
+Use the existing free Google Apps Script project and its one-minute time trigger.
+Store `MACRO_ALERT_ENDPOINT` (the full URL
+`https://<your-domain>/api/dispatch-alerts?macro=run`) and
+`MACRO_SCHEDULER_SECRET` in that project's Script Properties, then have the
+existing trigger call a handler like:
+
+```js
+function dispatchMacroAlerts() {
+  const properties = PropertiesService.getScriptProperties();
+  const response = UrlFetchApp.fetch(
+    properties.getProperty('MACRO_ALERT_ENDPOINT'),
+    {
+      method: 'post',
+      headers: {
+        'x-macro-scheduler-secret': properties.getProperty('MACRO_SCHEDULER_SECRET')
+      },
+      muteHttpExceptions: true
+    }
+  );
+  if (response.getResponseCode() >= 400) {
+    throw new Error('Macro alert scheduler returned HTTP ' + response.getResponseCode());
+  }
+}
+```
+
+The trigger may continue polling while automatic alerts are OFF; the backend
+checks the saved toggle before loading events or sending any automatic message.
+No Google Cloud Scheduler job or paid scheduler service is needed.
+
+The owner can send an eligible event immediately from Owner Studio regardless
+of the automatic toggle. Manual and automatic sends share one idempotency record
+per event and destination, so a manual send prevents a later automatic duplicate
+and vice versa. Each destination's delivery status identifies the mode of its
+current/most recent attempt as MANUAL or AUTOMATIC.
+The dashboard also shows configured destinations, upcoming events, delivery
+status, and retry controls for eligible failures.
+
+The scheduler checks UTC timestamps, while event times are entered and displayed
+in Ghana time (GMT). Automatic feed events are resolved with the source
+timezone's daylight-saving rules. A Telegram timeout with an uncertain send
+result is marked for review instead of being retried automatically, to avoid a
+duplicate notification.
+
+The existing Apps Script project is external to this repository; no Cloud
+Scheduler job or new Apps Script project is required. Its trigger handler must
+call the endpoint above with the shared secret.
+
 ## VIP Renewal Requests
 
 Members whose VIP status is expired or revoked can submit a renewal request from
