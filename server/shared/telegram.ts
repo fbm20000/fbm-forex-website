@@ -3832,6 +3832,65 @@ export async function dispatchOwnerAlerts(options: {
     }
   }
 
+  const telegramOriginalMessageRefs = Array.from(
+    originalMessageRefsByChannel.values()
+  );
+  const setupTelegramDelivered =
+    telegramStatus === 'sent' || vipTelegramStatus === 'sent';
+  const originalMessageRefsPersistence = (async () => {
+    if (
+      alertType !== 'TRADE' ||
+      eventKind !== 'NEW_TRADE' ||
+      !setupTelegramDelivered
+    ) {
+      return;
+    }
+
+    if (telegramOriginalMessageRefs.length === 0) {
+      originalMessageRefsPersisted = false;
+      console.error(
+        `Telegram setup for trade ${tradeId || 'unknown'} was accepted without a valid original message reference.`
+      );
+      telegramError =
+        'Telegram setup was sent, but Telegram did not return a usable original message reference.';
+      return;
+    }
+
+    if (!tradeId) {
+      originalMessageRefsPersisted = false;
+      console.error(
+        'Telegram setup messages were sent without an internal trade ID; original references were not persisted.'
+      );
+      telegramError =
+        'Telegram setup was sent, but its original message reference could not be linked to a trade.';
+      return;
+    }
+
+    try {
+      await saveTelegramTradeOriginalMessageRefs(
+        tradeId,
+        telegramOriginalMessageRefs
+      );
+      originalMessageRefsPersisted = true;
+    } catch (error) {
+      originalMessageRefsPersisted = false;
+      console.error(
+        `Unable to persist original Telegram message references for trade ${tradeId}:`,
+        error
+      );
+      telegramError =
+        'Telegram setup was sent, but its original message reference could not be saved.';
+    }
+  })().catch((error) => {
+    originalMessageRefsPersisted = false;
+    console.error(
+      `Unable to persist original Telegram message references for trade ${tradeId || 'unknown'}:`,
+      error
+    );
+    telegramError =
+      'Telegram setup was sent, but its original message reference could not be saved.';
+  });
+
   let emailStatus: 'sent' | 'not_configured' | 'failed' | 'skipped' = 'skipped';
   let emailError: string | undefined;
   const emailEnabled = process.env.ENABLE_EMAIL_ALERTS === 'true';
@@ -3903,50 +3962,7 @@ export async function dispatchOwnerAlerts(options: {
 
   const webPushResult = await sendPublicWebPush(
     buildPublicWebPushEvent(body, baseSiteUrl)
-  );
-
-  const telegramOriginalMessageRefs = Array.from(
-    originalMessageRefsByChannel.values()
-  );
-  const setupTelegramDelivered =
-    telegramStatus === 'sent' || vipTelegramStatus === 'sent';
-  if (
-    alertType === 'TRADE' &&
-    eventKind === 'NEW_TRADE' &&
-    setupTelegramDelivered
-  ) {
-    if (telegramOriginalMessageRefs.length === 0) {
-      originalMessageRefsPersisted = false;
-      console.error(
-        `Telegram setup for trade ${tradeId || 'unknown'} was accepted without a valid original message reference.`
-      );
-      telegramError =
-        'Telegram setup was sent, but Telegram did not return a usable original message reference.';
-    } else if (!tradeId) {
-      originalMessageRefsPersisted = false;
-      console.error(
-        'Telegram setup messages were sent without an internal trade ID; original references were not persisted.'
-      );
-      telegramError =
-        'Telegram setup was sent, but its original message reference could not be linked to a trade.';
-    } else {
-      try {
-        await saveTelegramTradeOriginalMessageRefs(
-          tradeId,
-          telegramOriginalMessageRefs
-        );
-        originalMessageRefsPersisted = true;
-      } catch (error) {
-        originalMessageRefsPersisted = false;
-        console.error(
-          `Unable to persist original Telegram message references for trade ${tradeId}:`,
-          error
-        );
-        telegramError =
-          'Telegram setup was sent, but its original message reference could not be saved.';
-      }
-    }
-  }
+  ).finally(() => originalMessageRefsPersistence);
 
   const telegramRetryable =
     isTradeUpdateReply &&
