@@ -92,9 +92,19 @@ import { ShareCardModal } from './ShareCardModal';
 import { ScheduledCampaignsPanel } from './ScheduledCampaignsPanel';
 import { ShareRecapCardData } from '../utils/shareCardCanvas';
 import { TradeTimelineList } from './TradeTimelineList';
+import { OwnerAppearanceView } from './OwnerAppearanceView';
+import type { SiteThemeSettings, ThemeDefinition } from '../utils/dynamicTheme';
 
 interface OwnerStudioViewProps {
   ownerEmail: string;
+  themeSettings: SiteThemeSettings;
+  activeTheme: ThemeDefinition;
+  themeSaving: boolean;
+  themeSaveError: string | null;
+  themeLoadError: string | null;
+  themeClockError: string | null;
+  onApplyThemeSettings: (settings: SiteThemeSettings) => Promise<void>;
+  onRestoreDefaultTheme: () => Promise<void>;
   liveTrades: SharedTrade[];
   drafts: OwnerDraft[];
   livePosts: CommunityPost[];
@@ -390,6 +400,7 @@ interface OwnerStudioViewProps {
 }
 
 export type StudioTab =
+  | 'appearance'
   | 'trades'
   | 'livechat'
   | 'drafts'
@@ -400,6 +411,7 @@ export type StudioTab =
   | 'campaigns';
 
 const STUDIO_TAB_ORDER: StudioTab[] = [
+  'appearance',
   'trades',
   'livechat',
   'drafts',
@@ -442,6 +454,14 @@ const OUTLOOK_TIMEFRAMES: OutlookTimeframe[] = [
 
 export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   ownerEmail,
+  themeSettings,
+  activeTheme,
+  themeSaving,
+  themeSaveError,
+  themeLoadError,
+  themeClockError,
+  onApplyThemeSettings,
+  onRestoreDefaultTheme,
   liveTrades,
   drafts,
   livePosts,
@@ -1657,6 +1677,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         >
           {(
             [
+              { id: 'appearance', label: 'Appearance & Themes' },
               { id: 'trades', label: `Live Trades (${liveTrades.length})` },
               {
                 id: 'livechat',
@@ -1709,6 +1730,18 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
             }`
           }
         >
+        {activeTab === 'appearance' && (
+          <OwnerAppearanceView
+            settings={themeSettings}
+            activeTheme={activeTheme}
+            isSaving={themeSaving}
+            saveError={themeSaveError}
+            loadError={themeLoadError}
+            clockSyncError={themeClockError}
+            onApply={onApplyThemeSettings}
+            onRestoreDefault={onRestoreDefaultTheme}
+          />
+        )}
         {/* TAB 1: LIVE PUBLISHED TRADES */}
         {activeTab === 'trades' && (
           <section className="space-y-5">

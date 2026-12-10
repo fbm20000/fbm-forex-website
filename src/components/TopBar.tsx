@@ -9,12 +9,11 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Share2,
-  Sun,
   User,
   X,
 } from 'lucide-react';
@@ -26,8 +25,8 @@ interface TopBarProps {
   authReady: boolean;
   isAdmin: boolean;
   viewMode: 'public' | 'owner';
-  theme: 'dark' | 'light';
-  onToggleTheme: () => void;
+  themeName: string;
+  themeWarning: boolean;
   onSetViewMode: (mode: 'public' | 'owner') => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onOpenShareTrade: () => void;
@@ -64,8 +63,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   authReady,
   isAdmin,
   viewMode,
-  theme,
-  onToggleTheme,
+  themeName,
+  themeWarning,
   onSetViewMode,
   onOpenAuth,
   onOpenShareTrade,
@@ -293,19 +292,22 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <div className="fbm-topbar-actions" ref={menuRef}>
           <PwaInstallButton />
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="fbm-icon-button"
+          <div
+            className="fbm-theme-indicator"
+            aria-label={
+              themeWarning
+                ? 'Site theme synchronization issue'
+                : `Current site theme: ${themeName}`
+            }
+            title={
+              themeWarning
+                ? 'Site theme synchronization issue'
+                : `Current site theme: ${themeName}`
+            }
           >
-            {theme === 'dark' ? (
-              <Sun aria-hidden="true" />
-            ) : (
-              <Moon aria-hidden="true" />
-            )}
-          </button>
+            <Palette aria-hidden="true" />
+            <span>{themeWarning ? 'Theme sync issue' : themeName}</span>
+          </div>
 
           {!authReady ? (
             <div className="fbm-account-skeleton" aria-label="Loading account" />
