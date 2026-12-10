@@ -132,19 +132,11 @@ import {
 } from './utils/alertPreferences';
 import { disableBrowserPush, enableBrowserPush } from './utils/browserPush';
 import {
-  DEFAULT_SITE_THEME_SETTINGS,
-  getThemeDefinition,
-  getThemeColorsForMode,
-  parseSiteThemeSettings,
-  persistSiteThemeSettings,
-  readThemeColorMode,
-  resolveActiveTheme,
-  writeThemeColorMode,
-} from './utils/dynamicTheme';
-import type {
-  SiteThemeSettings,
-  ThemeColorMode,
-} from './utils/dynamicTheme';
+  COLOR_MODE_STORAGE_KEY,
+  readColorMode,
+  writeColorMode,
+} from './utils/colorMode';
+import type { ColorMode } from './utils/colorMode';
 
 const LiveChatView = lazy(() =>
   import('./components/LiveChatView').then((module) => ({
@@ -224,75 +216,30 @@ export default function App() {
   const [viewTransitionDir, setViewTransitionDir] = useState<'forward' | 'back'>(
     'forward'
   );
-  const [siteThemeSettings, setSiteThemeSettings] = useState(
-    DEFAULT_SITE_THEME_SETTINGS
-  );
-  const [themeLoadError, setThemeLoadError] = useState<string | null>(null);
-  const [themeSaving, setThemeSaving] = useState(false);
-  const [themeSaveError, setThemeSaveError] = useState<string | null>(null);
-  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number | null>(
-    null
-  );
-  const [themeClockError, setThemeClockError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [colorMode, setColorMode] = useState<ThemeColorMode>(() => {
+  const [colorMode, setColorMode] = useState<ColorMode>(() => {
     const storage = getBrowserStorage();
-    return storage ? readThemeColorMode(storage) : 'dark';
+    return storage ? readColorMode(storage) : 'dark';
   });
   const prevAdminRef = useRef(false);
 
-  const themeNowMs = nowMs + (serverClockOffsetMs ?? 0);
-  const activeTheme = useMemo(() => {
-    if (
-      serverClockOffsetMs === null &&
-      siteThemeSettings.mode !== 'manual'
-    ) {
-      return getThemeDefinition(
-        siteThemeSettings.manualThemeId,
-        siteThemeSettings.customTheme
-      );
-    }
-    return resolveActiveTheme(siteThemeSettings, themeNowMs);
-  }, [serverClockOffsetMs, siteThemeSettings, themeNowMs]);
-
   useEffect(() => {
     const root = document.documentElement;
-    const colors = getThemeColorsForMode(activeTheme.colors, colorMode);
-    const border = colors.border.replace('#', '');
-    const red = parseInt(border.slice(0, 2), 16);
-    const green = parseInt(border.slice(2, 4), 16);
-    const blue = parseInt(border.slice(4, 6), 16);
-    const luminance =
-      (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
     root.classList.toggle('light', colorMode === 'light');
     root.classList.toggle('dark', colorMode === 'dark');
     root.style.colorScheme = colorMode;
-    root.style.setProperty('--color-accent', colors.accent);
-    root.style.setProperty('--color-accent-hover', colors.accentHover);
-    root.style.setProperty('--color-background', colors.background);
-    root.style.setProperty('--color-surface', colors.surface);
-    root.style.setProperty('--color-surface-elevated', colors.surfaceElevated);
-    root.style.setProperty('--color-text', colors.text);
-    root.style.setProperty('--color-muted', colors.muted);
-    root.style.setProperty('--color-border-accent', colors.border);
-    root.style.setProperty('--color-border', `rgba(${red}, ${green}, ${blue}, 0.18)`);
-    root.style.setProperty(
-      '--color-border-strong',
-      `rgba(${red}, ${green}, ${blue}, ${Math.min(0.52, luminance * 0.34 + 0.2)})`
-    );
-    root.style.setProperty('--color-button-text', colors.buttonText);
-  }, [activeTheme, colorMode]);
+  }, [colorMode]);
 
   useEffect(() => {
     const storage = getBrowserStorage();
-    if (storage) writeThemeColorMode(colorMode, storage);
+    if (storage) writeColorMode(colorMode, storage);
   }, [colorMode]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === 'fbm_color_mode') {
+      if (event.key === COLOR_MODE_STORAGE_KEY) {
         const storage = getBrowserStorage();
-        if (storage) setColorMode(readThemeColorMode(storage));
+        if (storage) setColorMode(readColorMode(storage));
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -302,110 +249,6 @@ export default function App() {
   const handleToggleColorMode = useCallback(() => {
     setColorMode((mode) => (mode === 'dark' ? 'light' : 'dark'));
   }, []);
-
-  useEffect(() => {
-    const unsubscribe = onSnapshot(
-      doc(db, 'siteSettings', 'theme'),
-      (snapshot) => {
-        try {
-          setSiteThemeSettings(
-            snapshot.exists()
-              ? parseSiteThemeSettings(snapshot.data())
-              : DEFAULT_SITE_THEME_SETTINGS
-          );
-          setThemeLoadError(null);
-        } catch (error) {
-          setThemeLoadError(
-            error instanceof Error
-              ? error.message
-              : 'Shared theme settings are invalid.'
-          );
-        }
-      },
-      (error) => {
-        setThemeLoadError(`Unable to load shared theme settings: ${error.message}`);
-      }
-    );
-    return unsubscribe;
-  }, []);
-
-  useEffect(() => {
-    let disposed = false;
-    let syncing = false;
-
-    const synchronizeClock = async () => {
-      if (syncing) return;
-      syncing = true;
-      const requestStartedAt = Date.now();
-      try {
-        const response = await fetch('/api/media-config-status', {
-          cache: 'no-store',
-        });
-        if (!response.ok) {
-          throw new Error(`Server clock request failed (${response.status}).`);
-        }
-        const payload = (await response.json()) as { serverNowMs?: unknown };
-        if (
-          typeof payload.serverNowMs !== 'number' ||
-          !Number.isFinite(payload.serverNowMs)
-        ) {
-          throw new Error('Server clock response was invalid.');
-        }
-        const requestFinishedAt = Date.now();
-        const midpoint = (requestStartedAt + requestFinishedAt) / 2;
-        const offset = payload.serverNowMs - midpoint;
-        if (!disposed) {
-          setServerClockOffsetMs(offset);
-          setThemeClockError(null);
-        }
-      } catch (error) {
-        if (!disposed) {
-          setThemeClockError(
-            error instanceof Error ? error.message : 'Server clock is unavailable.'
-          );
-        }
-      } finally {
-        syncing = false;
-      }
-    };
-
-    void synchronizeClock();
-    const syncInterval = window.setInterval(() => {
-      void synchronizeClock();
-    }, 60_000);
-    return () => {
-      disposed = true;
-      window.clearInterval(syncInterval);
-    };
-  }, []);
-
-  const handleApplyThemeSettings = useCallback(
-    async (settings: SiteThemeSettings) => {
-      setThemeSaving(true);
-      setThemeSaveError(null);
-      try {
-        await persistSiteThemeSettings(settings, async (validated) => {
-          await setDoc(doc(db, 'siteSettings', 'theme'), {
-            ...validated,
-            updatedAt: serverTimestamp(),
-          });
-          setSiteThemeSettings(validated);
-        });
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Unable to save theme settings.';
-        setThemeSaveError(message);
-        throw error;
-      } finally {
-        setThemeSaving(false);
-      }
-    },
-    []
-  );
-
-  const handleRestoreDefaultTheme = useCallback(async () => {
-    await handleApplyThemeSettings(DEFAULT_SITE_THEME_SETTINGS);
-  }, [handleApplyThemeSettings]);
 
   const [firestoreTrades, setFirestoreTrades] = useState<SharedTrade[]>([]);
   const [vipPayloads, setVipPayloads] = useState<Record<string, VipPayload>>({});
@@ -6953,13 +6796,8 @@ export default function App() {
         authReady={authReady}
         isAdmin={isAdmin}
         viewMode={effectiveViewMode}
-        themeName={activeTheme.name}
         colorMode={colorMode}
         onToggleColorMode={handleToggleColorMode}
-        themeWarning={
-          Boolean(themeLoadError) ||
-          (siteThemeSettings.mode !== 'manual' && Boolean(themeClockError))
-        }
         onSetViewMode={handleSetViewMode}
         onOpenAuth={handleOpenAuth}
         onOpenShareTrade={handleOpenShareModal}
@@ -6986,15 +6824,6 @@ export default function App() {
         >
           <OwnerStudioView
             ownerEmail={firebaseUser?.email ?? ADMIN_EMAIL}
-            themeSettings={siteThemeSettings}
-            activeTheme={activeTheme}
-            colorMode={colorMode}
-            themeSaving={themeSaving}
-            themeSaveError={themeSaveError}
-            themeLoadError={themeLoadError}
-            themeClockError={themeClockError}
-            onApplyThemeSettings={handleApplyThemeSettings}
-            onRestoreDefaultTheme={handleRestoreDefaultTheme}
             liveTrades={resolvedFirestoreTrades}
             drafts={ownerDrafts}
             livePosts={firestorePosts}

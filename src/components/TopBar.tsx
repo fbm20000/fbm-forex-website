@@ -9,7 +9,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -27,9 +26,7 @@ interface TopBarProps {
   authReady: boolean;
   isAdmin: boolean;
   viewMode: 'public' | 'owner';
-  themeName: string;
   colorMode: 'dark' | 'light';
-  themeWarning: boolean;
   onToggleColorMode: () => void;
   onSetViewMode: (mode: 'public' | 'owner') => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
@@ -67,9 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   authReady,
   isAdmin,
   viewMode,
-  themeName,
   colorMode,
-  themeWarning,
   onToggleColorMode,
   onSetViewMode,
   onOpenAuth,
@@ -298,22 +293,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <div className="fbm-topbar-actions" ref={menuRef}>
           <PwaInstallButton />
-          <div
-            className="fbm-theme-indicator"
-            aria-label={
-              themeWarning
-                ? 'Site theme synchronization issue'
-                : `Current site theme: ${themeName}`
-            }
-            title={
-              themeWarning
-                ? 'Site theme synchronization issue'
-                : `Current site theme: ${themeName}`
-            }
-          >
-            <Palette aria-hidden="true" />
-            <span>{themeWarning ? 'Theme sync issue' : themeName}</span>
-          </div>
           <button
             type="button"
             onClick={onToggleColorMode}

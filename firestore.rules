@@ -49,93 +49,6 @@ service cloud.firestore {
       );
     }
 
-    function isValidThemeHex(value) {
-      return value is string && value.matches('^#[0-9A-Fa-f]{6}$');
-    }
-
-    function isValidSiteThemeDocument(data) {
-      return data.keys().hasAll([
-          'schemaVersion', 'mode', 'manualThemeId', 'customTheme',
-          'monthlyRotation', 'scheduledTheme', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'schemaVersion', 'mode', 'manualThemeId', 'customTheme',
-          'monthlyRotation', 'scheduledTheme', 'updatedAt'
-        ])
-        && data.schemaVersion == 1
-        && data.mode in ['manual', 'monthly', 'scheduled']
-        && data.manualThemeId in [
-          'champagne-gold', 'platinum-silver', 'emerald-green',
-          'royal-blue', 'copper', 'rose-gold', 'custom'
-        ]
-        && data.customTheme is map
-        && data.customTheme.keys().hasAll(['id', 'name', 'colors'])
-        && data.customTheme.keys().hasOnly(['id', 'name', 'colors'])
-        && data.customTheme.id == 'custom'
-        && data.customTheme.name is string
-        && data.customTheme.name.size() >= 1
-        && data.customTheme.name.size() <= 40
-        && data.customTheme.colors is map
-        && data.customTheme.colors.keys().hasAll([
-          'accent', 'accentHover', 'background', 'surface', 'surfaceElevated',
-          'text', 'muted', 'border', 'buttonText'
-        ])
-        && data.customTheme.colors.keys().hasOnly([
-          'accent', 'accentHover', 'background', 'surface', 'surfaceElevated',
-          'text', 'muted', 'border', 'buttonText'
-        ])
-        && isValidThemeHex(data.customTheme.colors.accent)
-        && isValidThemeHex(data.customTheme.colors.accentHover)
-        && isValidThemeHex(data.customTheme.colors.background)
-        && isValidThemeHex(data.customTheme.colors.surface)
-        && isValidThemeHex(data.customTheme.colors.surfaceElevated)
-        && isValidThemeHex(data.customTheme.colors.text)
-        && isValidThemeHex(data.customTheme.colors.muted)
-        && isValidThemeHex(data.customTheme.colors.border)
-        && isValidThemeHex(data.customTheme.colors.buttonText)
-        && data.monthlyRotation is map
-        && data.monthlyRotation.keys().hasAll([
-          'themeIds', 'startsAtLocal', 'timezone'
-        ])
-        && data.monthlyRotation.keys().hasOnly([
-          'themeIds', 'startsAtLocal', 'timezone'
-        ])
-        && data.monthlyRotation.themeIds is list
-        && data.monthlyRotation.themeIds.size() >= 1
-        && data.monthlyRotation.themeIds.size() <= 7
-        && data.monthlyRotation.startsAtLocal is string
-        && data.monthlyRotation.startsAtLocal.size() <= 16
-        && data.monthlyRotation.timezone is string
-        && data.monthlyRotation.timezone.size() >= 1
-        && data.monthlyRotation.timezone.size() <= 64
-        && data.scheduledTheme is map
-        && data.scheduledTheme.keys().hasAll([
-          'themeId', 'startsAtLocal', 'endsAtLocal', 'timezone',
-          'recurrence', 'repeatUntilLocal'
-        ])
-        && data.scheduledTheme.keys().hasOnly([
-          'themeId', 'startsAtLocal', 'endsAtLocal', 'timezone',
-          'recurrence', 'repeatUntilLocal'
-        ])
-        && data.scheduledTheme.themeId in [
-          'champagne-gold', 'platinum-silver', 'emerald-green',
-          'royal-blue', 'copper', 'rose-gold', 'custom'
-        ]
-        && data.scheduledTheme.startsAtLocal is string
-        && data.scheduledTheme.startsAtLocal.size() <= 16
-        && data.scheduledTheme.endsAtLocal is string
-        && data.scheduledTheme.endsAtLocal.size() <= 16
-        && data.scheduledTheme.timezone is string
-        && data.scheduledTheme.timezone.size() >= 1
-        && data.scheduledTheme.timezone.size() <= 64
-        && data.scheduledTheme.recurrence in [
-          'none', 'daily', 'weekly', 'monthly'
-        ]
-        && data.scheduledTheme.repeatUntilLocal is string
-        && data.scheduledTheme.repeatUntilLocal.size() <= 16
-        && data.updatedAt == request.time;
-    }
-
     function isVipMember() {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/vipMembers/$(request.auth.uid))
@@ -631,15 +544,6 @@ service cloud.firestore {
     }
 
     // 4. Connection Health Check & Admin Lookup
-    match /siteSettings/{settingId} {
-      allow get: if settingId == 'theme';
-      allow list: if false;
-      allow create, update: if settingId == 'theme'
-        && isAdmin()
-        && isValidSiteThemeDocument(incoming());
-      allow delete: if false;
-    }
-
     match /test/connection {
       allow get: if true;
     }
