@@ -426,30 +426,41 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
   return (
     <div
-      className="fbm-backdrop fbm-admin-dialog fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fbm-backdrop fbm-admin-dialog fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-trade-title"
     >
-      <div className="fbm-modal-panel fbm-admin-dialog-panel w-full max-w-lg bg-[#0D1118] border border-[#253042] rounded-lg overflow-hidden max-h-[92vh] flex flex-col shadow-2xl">
-        <div className="px-5 py-3.5 border-b border-[#1E2532] flex items-center justify-between shrink-0">
-          <h2 id="share-trade-title" className="text-sm font-bold text-white">
-            Share Trade Setup
-          </h2>
+      <div className="fbm-modal-panel fbm-admin-dialog-panel flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] px-5 py-4">
+          <div>
+            <h2
+              id="share-trade-title"
+              className="text-base font-semibold tracking-tight text-[var(--color-text)]"
+            >
+              Share Trade Setup
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+              Define levels, access, and alert behavior.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="text-[#8B97A8] hover:text-white cursor-pointer"
+            className="rounded-md p-2 text-[var(--color-muted)] transition-colors hover:bg-[var(--color-surface-elevated)] hover:text-[var(--color-text)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-3.5 overflow-y-auto">
+        <form
+          onSubmit={handleSubmit}
+          className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6"
+        >
           {/* One-Tap Top Pair Presets */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-            <span className="text-[11px] font-medium text-[#8B97A8]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
               Quick Pair Presets
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -468,8 +479,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     onClick={() => applyQuickPairPreset(preset)}
                     className={`px-2.5 py-1 text-[11px] font-mono font-semibold rounded border transition-colors cursor-pointer whitespace-nowrap ${
                       isActive
-                        ? 'bg-[#253042] border-[#3B82F6] text-white'
-                        : 'bg-[#131924] border-[#1E2532] text-[#A8B4C4] hover:text-white'
+                        ? 'bg-[var(--color-surface-elevated)] border-[var(--color-accent)] text-[var(--color-text)]'
+                        : 'bg-[var(--color-background)] border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]'
                     }`}
                   >
                     {preset.symbol} · {preset.timeframe}
@@ -479,13 +490,17 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+            Market and levels
+          </p>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="block text-xs text-[#8B97A8] mb-1">Pair</label>
+              <label className="block text-xs text-[var(--color-muted)] mb-1">Pair</label>
               <select
                 value={symbol}
                 onChange={(e) => setSymbol(e.target.value)}
-                className="w-full bg-[#131924] border border-[#1E2532] rounded-md px-2.5 py-2 text-xs text-white outline-none"
+                className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
               >
                 {PRESET_SYMBOLS.map((sym) => (
                   <option key={sym} value={sym}>
@@ -497,19 +512,19 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs text-[#8B97A8] mb-1">Side</label>
-              <div className="grid grid-cols-2 gap-1 bg-[#131924] p-0.5 rounded-md border border-[#1E2532]">
+              <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">Side</label>
+              <div className="grid grid-cols-2 gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background)] p-1">
                 {(['BUY', 'SELL'] as OrderSide[]).map((d) => (
                   <button
                     key={d}
                     type="button"
                     onClick={() => handleSideChange(d)}
-                    className={`py-1.5 text-xs font-semibold rounded cursor-pointer ${
+                    className={`min-h-9 rounded text-sm font-semibold transition-colors ${
                       side === d
                         ? d === 'BUY'
-                          ? 'bg-[#10B981] text-white'
-                          : 'bg-[#EF4444] text-white'
-                        : 'text-[#8B97A8]'
+                          ? 'bg-[#047857] text-[var(--color-button-text)]'
+                          : 'bg-[#B91C1C] text-[var(--color-button-text)]'
+                        : 'text-[var(--color-muted)]'
                     }`}
                   >
                     {d}
@@ -519,13 +534,13 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs text-[#8B97A8] mb-1">
+              <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
                 Timeframe
               </label>
               <select
                 value={timeframe}
                 onChange={(e) => setTimeframe(e.target.value as Timeframe)}
-                className="w-full bg-[#131924] border border-[#1E2532] rounded-md px-2.5 py-2 text-xs font-mono text-white outline-none"
+                className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-mono text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
               >
                 {(['5m', '15m', '1H', '4H', '1D'] as Timeframe[]).map((tf) => (
                   <option key={tf} value={tf}>
@@ -538,7 +553,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
           {symbol === 'CUSTOM' && (
             <div>
-              <label className="block text-xs text-[#8B97A8] mb-1">
+              <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
                 Custom Pair
               </label>
               <input
@@ -548,15 +563,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 onChange={(e) => setCustomSymbol(e.target.value)}
                 placeholder="e.g. EUR/GBP or US500"
                 required
-                className="w-full bg-[#131924] border border-[#1E2532] rounded-md px-3 py-2 text-xs text-white outline-none"
+                className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
               />
             </div>
           )}
 
           <div className="space-y-1.5">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div>
-                <label className="block text-xs text-[#8B97A8] mb-1">
+                <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
                   {orderType === 'LIMIT' ? 'Limit Entry' : 'Entry'}
                 </label>
                 <input
@@ -566,11 +581,11 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   onChange={(e) => setEntryPrice(e.target.value)}
                   placeholder={pairPlaceholders.entry}
                   required
-                  className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#3B82F6] rounded-md px-2.5 py-2 text-xs font-mono text-white outline-none"
+                  className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-mono text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#EF4444] mb-1">
+                <label className="mb-1 block text-xs font-medium text-[#EF4444]">
                   Stop Loss
                 </label>
                 <input
@@ -580,11 +595,11 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   onChange={(e) => setStopLoss(e.target.value)}
                   placeholder={pairPlaceholders.sl}
                   required
-                  className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#EF4444] rounded-md px-2.5 py-2 text-xs font-mono text-white outline-none"
+                  className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-mono text-[var(--color-text)] outline-none focus:border-[#EF4444]"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#10B981] mb-1">
+                <label className="mb-1 block text-xs font-medium text-[#10B981]">
                   TP1
                 </label>
                 <input
@@ -593,11 +608,11 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   value={tp1}
                   onChange={(e) => setTp1(e.target.value)}
                   placeholder="Optional"
-                  className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#10B981] rounded-md px-2.5 py-2 text-xs font-mono text-white outline-none"
+                  className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-mono text-[var(--color-text)] outline-none focus:border-[#10B981]"
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#10B981] mb-1">
+                <label className="mb-1 block text-xs font-medium text-[#10B981]">
                   TP2
                 </label>
                 <input
@@ -606,12 +621,12 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   value={tp2}
                   onChange={(e) => setTp2(e.target.value)}
                   placeholder="Optional"
-                  className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#10B981] rounded-md px-2.5 py-2 text-xs font-mono text-white outline-none"
+                  className="min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm font-mono text-[var(--color-text)] outline-none focus:border-[#10B981]"
                 />
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-[#6E7B8F]">
+              <p className="text-xs text-[var(--color-muted)]">
                 {rrTargets23
                   ? `SL distance: ${rrTargets23.stopDistanceLabel} · Auto-fill targets:`
                   : 'Fill TP1, TP2, or both. Enter Entry & SL to auto-calculate R:R.'}
@@ -625,7 +640,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     setTp1(rrTargets1525.tp1);
                     setTp2(rrTargets1525.tp2);
                   }}
-                  className="px-2 py-0.5 text-[11px] font-mono bg-[#131924] hover:bg-[#1B2434] disabled:opacity-40 border border-[#243044] text-[#34D399] rounded cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                  className="px-2 py-0.5 text-[11px] font-mono bg-[var(--color-background)] hover:bg-[var(--color-surface-elevated)] disabled:opacity-40 border border-[var(--color-border-strong)] text-[#34D399] rounded cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   1:1.5 &amp; 1:2.5
                 </button>
@@ -637,7 +652,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     setTp1(rrTargets23.tp1);
                     setTp2(rrTargets23.tp2);
                   }}
-                  className="px-2 py-0.5 text-[11px] font-mono bg-[#131924] hover:bg-[#1B2434] disabled:opacity-40 border border-[#243044] text-[#34D399] rounded cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                  className="px-2 py-0.5 text-[11px] font-mono bg-[var(--color-background)] hover:bg-[var(--color-surface-elevated)] disabled:opacity-40 border border-[var(--color-border-strong)] text-[#34D399] rounded cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   1:2 &amp; 1:3
                 </button>
@@ -648,9 +663,9 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
             {(pipsSummary.stopPips !== null ||
               pipsSummary.tp1Pips !== null ||
               pipsSummary.tp2Pips !== null) && (
-              <div className="grid grid-cols-3 gap-2 p-2 bg-[#0E141E] border border-[#1E2532] rounded-md text-[11px] font-mono tabular-nums">
+              <div className="grid grid-cols-3 gap-2 p-2 bg-[var(--color-surface)] border border-[var(--color-border)] rounded-md text-[11px] font-mono tabular-nums">
                 <div>
-                  <span className="text-[#8B97A8]">SL Risk: </span>
+                  <span className="text-[var(--color-muted)]">SL Risk: </span>
                   <span className="text-[#EF4444] font-semibold">
                     {pipsSummary.stopPips !== null
                       ? `${pipsSummary.stopPips.toFixed(1)} ${pipsSummary.unitSuffix}`
@@ -658,7 +673,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[#8B97A8]">TP1: </span>
+                  <span className="text-[var(--color-muted)]">TP1: </span>
                   <span className="text-[#10B981] font-semibold">
                     {pipsSummary.tp1Pips !== null
                       ? `+${pipsSummary.tp1Pips.toFixed(1)} ${pipsSummary.unitSuffix}${
@@ -668,7 +683,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[#8B97A8]">TP2: </span>
+                  <span className="text-[var(--color-muted)]">TP2: </span>
                   <span className="text-[#10B981] font-semibold">
                     {pipsSummary.tp2Pips !== null
                       ? `+${pipsSummary.tp2Pips.toFixed(1)} ${pipsSummary.unitSuffix}${
@@ -682,7 +697,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs text-[#8B97A8] mb-1">
+            <label className="block text-xs text-[var(--color-muted)] mb-1">
               Notes (optional)
             </label>
             <textarea
@@ -691,16 +706,16 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Quick setup note or management plan..."
-              className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#3B82F6] rounded-md px-3 py-2 text-xs text-white placeholder-[#6E7B8F] outline-none resize-none"
+              className="w-full resize-none rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-muted)] outline-none focus:border-[var(--color-accent)]"
             />
           </div>
 
           {/* Order Type quick selector */}
           <div>
-            <label className="block text-[11px] text-[#8B97A8] mb-1">
-              Order Type
+            <label className="block text-[11px] text-[var(--color-muted)] mb-1">
+              Execution type
             </label>
-            <div className="grid grid-cols-3 gap-1 bg-[#131924] p-1 rounded-md border border-[#1E2532]">
+            <div className="grid grid-cols-3 gap-1 bg-[var(--color-background)] p-1 rounded-md border border-[var(--color-border)]">
               {(
                 [
                   { id: 'OFF', label: 'Standard' },
@@ -715,12 +730,12 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setOrderType(opt.id)}
-                  className={`py-1.5 px-2 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-9 rounded px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                     orderType === opt.id
                       ? opt.id === 'LIMIT'
-                        ? 'bg-[#3B82F6] text-white'
-                        : 'bg-[#253042] text-white'
-                      : 'text-[#8B97A8] hover:text-white'
+                        ? 'bg-[var(--color-accent)] text-[var(--color-button-text)]'
+                        : 'bg-[var(--color-surface-elevated)] text-[var(--color-text)]'
+                      : 'text-[var(--color-muted)] hover:text-[var(--color-text)]'
                   }`}
                 >
                   {opt.label}
@@ -730,15 +745,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
           </div>
 
           {/* Attached Signal Card Preview + Optional Custom Chart */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-[#10151F] border border-[#1E2532] rounded-md">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
             <div className="flex items-center gap-3 min-w-0">
               <img
                 src={activeSignalPreview}
                 alt={`${previewSymbol} ${side} ${orderType} signal card`}
-                className="w-20 h-11 object-cover rounded border border-[#243044] shrink-0"
+                className="w-20 h-11 object-cover rounded border border-[var(--color-border-strong)] shrink-0"
               />
               <div className="min-w-0">
-                <div className="text-xs font-medium text-white truncate">
+                <div className="text-xs font-medium text-[var(--color-text)] truncate">
                   {isUsingDefaultSignalImage
                     ? `${previewSymbol} · ${
                         orderType === 'LIMIT'
@@ -750,7 +765,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     : 'Custom Chart Image attached'}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <label className="inline-flex items-center gap-1 text-[11px] text-[#3B82F6] hover:text-white cursor-pointer">
+                  <label className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer">
                     <Upload className="w-3 h-3" aria-hidden="true" />
                     {uploadingChart ? 'Uploading...' : 'Replace image'}
                     <input
@@ -765,7 +780,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setSnapshotUrl('')}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#8B97A8] hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--color-muted)] hover:text-[var(--color-text)] cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" aria-hidden="true" />
                       Use Auto Card
@@ -777,10 +792,12 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
             <button
               type="button"
+              aria-expanded={showMoreOptions}
+              aria-controls="share-trade-setup-options"
               onClick={() => setShowMoreOptions((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs text-[#8B97A8] hover:text-white cursor-pointer shrink-0"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium text-[var(--color-accent)] transition-colors hover:bg-[var(--color-surface-elevated)]"
             >
-              More options
+              Setup details
               {showMoreOptions ? (
                 <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
@@ -790,11 +807,13 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
           </div>
 
           {showMoreOptions && (
-            <div className="p-3 bg-[#10151F] border border-[#1E2532] rounded-md space-y-3">
-
+            <div
+              id="share-trade-setup-options"
+              className="space-y-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+            >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] text-[#8B97A8] mb-1">
+                  <label className="block text-[11px] text-[var(--color-muted)] mb-1">
                     Setup Type
                   </label>
                   <div className="flex items-center gap-1">
@@ -805,8 +824,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                         setSetupType(next);
                         if (next !== 'Off') setLastSetupType(next);
                       }}
-                      className={`flex-1 bg-[#131924] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs outline-none ${
-                        setupType === 'Off' ? 'text-[#6E7B8F]' : 'text-white'
+                      className={`flex-1 bg-[var(--color-background)] border border-[var(--color-border)] rounded px-2.5 py-1.5 text-xs outline-none ${
+                        setupType === 'Off' ? 'text-[var(--color-muted)]' : 'text-[var(--color-text)]'
                       }`}
                     >
                       <option value="Off">Off</option>
@@ -824,8 +843,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       }
                       className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
                         setupType === 'Off'
-                          ? 'bg-[#253042] border-[#3B82F6] text-white'
-                          : 'bg-[#131924] border-[#1E2532] text-[#8B97A8] hover:text-white'
+                          ? 'bg-[var(--color-surface-elevated)] border-[var(--color-accent)] text-[var(--color-text)]'
+                          : 'bg-[var(--color-background)] border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]'
                       }`}
                     >
                       Off
@@ -834,7 +853,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] text-[#8B97A8] mb-1">
+                  <label className="block text-[11px] text-[var(--color-muted)] mb-1">
                     Suggested Risk
                   </label>
                   <div className="flex items-center gap-1">
@@ -845,8 +864,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       value={riskOff ? 'Off' : riskPct}
                       onChange={(e) => setRiskPct(e.target.value)}
                       placeholder="1.0%"
-                      className={`flex-1 bg-[#131924] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs font-mono outline-none ${
-                        riskOff ? 'text-[#6E7B8F] opacity-70' : 'text-white'
+                      className={`flex-1 bg-[var(--color-background)] border border-[var(--color-border)] rounded px-2.5 py-1.5 text-xs font-mono outline-none ${
+                        riskOff ? 'text-[var(--color-muted)] opacity-70' : 'text-[var(--color-text)]'
                       }`}
                     />
                     <button
@@ -863,8 +882,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       }}
                       className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
                         riskOff
-                          ? 'bg-[#253042] border-[#3B82F6] text-white'
-                          : 'bg-[#131924] border-[#1E2532] text-[#8B97A8] hover:text-white'
+                          ? 'bg-[var(--color-surface-elevated)] border-[var(--color-accent)] text-[var(--color-text)]'
+                          : 'bg-[var(--color-background)] border-[var(--color-border)] text-[var(--color-muted)] hover:text-[var(--color-text)]'
                       }`}
                     >
                       Off
@@ -874,7 +893,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] text-[#8B97A8] mb-1">
+                <label className="block text-[11px] text-[var(--color-muted)] mb-1">
                   Custom Chart URL (optional)
                 </label>
                 <input
@@ -886,49 +905,73 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     setSnapshotUrl(val);
                   }}
                   placeholder="https://..."
-                  className="w-full bg-[#131924] border border-[#1E2532] rounded px-2.5 py-1.5 text-xs text-white placeholder-[#6E7B8F] outline-none"
+                  className="w-full bg-[var(--color-background)] border border-[var(--color-border)] rounded px-2.5 py-1.5 text-xs text-[var(--color-text)] placeholder:text-[var(--color-muted)] outline-none"
                 />
               </div>
             </div>
           )}
 
           {/* VIP Gating & Alert Broadcast Toggles */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <label className="flex items-center gap-2.5 px-3 py-2.5 border border-[#1E2532] bg-[#10151F] rounded-md cursor-pointer">
-              <input
-                type="checkbox"
-                checked={isVip}
-                onChange={(e) => setIsVip(e.target.checked)}
-                className="accent-[#3B82F6]"
-              />
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
-                VIP Only
-              </span>
-            </label>
+          <div className="space-y-2 border-y border-[var(--color-border)] py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+              Publishing
+            </p>
+            <div className="flex flex-wrap gap-x-6 gap-y-3">
+              <label className="flex min-h-10 items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isVip}
+                  onChange={(e) => setIsVip(e.target.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+                  VIP Only
+                </span>
+              </label>
 
-            <label className="flex items-center gap-2.5 px-3 py-2.5 border border-[#1E2532] bg-[#10151F] rounded-md cursor-pointer">
-              <input
-                type="checkbox"
-                checked={dispatchAlerts}
-                onChange={(e) => setDispatchAlerts(e.target.checked)}
-                className="accent-[#3B82F6]"
-              />
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                <Send className="w-3.5 h-3.5 text-[#3B82F6]" aria-hidden="true" />
-                Send Telegram Alert
-              </span>
-            </label>
+              <label className="flex min-h-10 items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dispatchAlerts}
+                  onChange={(e) => setDispatchAlerts(e.target.checked)}
+                  className="accent-[var(--color-accent)]"
+                />
+                <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                  Send Telegram Alert
+                </span>
+              </label>
+            </div>
           </div>
 
+          <details className="group rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-lg px-4 py-3.5 hover:bg-[var(--color-surface-elevated)]">
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Zap className="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[var(--color-text)]">
+                    Advanced automation
+                  </span>
+                  <span className="mt-0.5 block text-xs text-[var(--color-muted)]">
+                    Trade alerts, Telegram delivery, and position sizing
+                  </span>
+                </span>
+              </span>
+              <ChevronDown
+                className="h-4 w-4 shrink-0 text-[var(--color-muted)] transition-transform group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="space-y-5 border-t border-[var(--color-border)] px-4 py-4 sm:px-5">
           {/* Live Auto-Alerts & Pip Milestones */}
-          <div className="p-3 border border-[#1E2532] bg-[#10151F] rounded-md space-y-2.5">
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-1.5">
                 <Zap className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
                 Live Auto-Alerts &amp; Pip Milestones
               </span>
-              <span className="text-[10px] text-[#6E7B8F]">
+              <span className="text-[10px] text-[var(--color-muted)]">
                 {orderType === 'LIMIT'
                   ? 'Limit Order: Alerts when active, then targets'
                   : 'Market Execution: Tracks live price automatically'}
@@ -942,22 +985,22 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 onChange={(e) => setAutoTriggerAlerts(e.target.checked)}
                 className="mt-0.5 accent-[#F59E0B]"
               />
-              <span className="text-xs text-[#C5D0DF]">
+              <span className="text-xs text-[var(--color-text)]">
                 {orderType === 'LIMIT' ? (
                   <>
-                    Auto-Alert when <strong className="text-white">Limit Order is Active</strong>, plus{' '}
-                    <strong className="text-white">TP1 / TP2 / SL</strong>
+                    Auto-Alert when <strong className="text-[var(--color-text)]">Limit Order is Active</strong>, plus{' '}
+                    <strong className="text-[var(--color-text)]">TP1 / TP2 / SL</strong>
                   </>
                 ) : (
                   <>
-                    Auto-Alert on <strong className="text-white">TP1 Hit / TP2 Hit / SL Hit</strong>
+                    Auto-Alert on <strong className="text-[var(--color-text)]">TP1 Hit / TP2 Hit / SL Hit</strong>
                   </>
                 )}
               </span>
             </label>
 
             {/* Running in Profit Auto-Alert + Pip Auto-Calculator */}
-            <div className="pt-2 border-t border-[#1A2230] space-y-2">
+            <div className="pt-2 border-t border-[var(--color-border)] space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -989,9 +1032,9 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       setAutoProfitPipsInput(e.target.value);
                     }}
                     aria-label="Running in profit pip milestone"
-                    className="w-16 bg-[#131924] border border-[#243044] rounded px-2 py-1 text-xs font-mono tabular-nums text-white outline-none"
+                    className="w-16 bg-[var(--color-background)] border border-[var(--color-border-strong)] rounded px-2 py-1 text-xs font-mono tabular-nums text-[var(--color-text)] outline-none"
                   />
-                  <span className="text-[11px] font-mono text-[#8B97A8]">
+                  <span className="text-[11px] font-mono text-[var(--color-muted)]">
                     {pipsSummary.unitSuffix}
                   </span>
                   <button
@@ -1000,7 +1043,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       setProfitPipsTouched(false);
                       setAutoProfitPipsInput(String(pipsSummary.suggestedProfitAlertPips));
                     }}
-                    className="px-2 py-1 text-[10px] font-mono bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#34D399] rounded cursor-pointer whitespace-nowrap"
+                    className="px-2 py-1 text-[10px] font-mono bg-[var(--color-background)] hover:bg-[var(--color-surface-elevated)] border border-[var(--color-border-strong)] text-[#34D399] rounded cursor-pointer whitespace-nowrap"
                   >
                     Auto ({pipsSummary.suggestedProfitAlertPips}
                     {pipsSummary.unitSuffix === 'pts' ? 'pts' : 'p'})
@@ -1009,7 +1052,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
               </div>
 
               <div className="pl-5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <label className="flex items-center gap-2 text-[#C5D0DF] cursor-pointer">
+                <label className="flex items-center gap-2 text-[var(--color-text)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoTp1MoveSlBe}
@@ -1022,7 +1065,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
               {(autoProfitAlertEnabled || profitTriggerPrice) && (
                 <div className="pl-5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <label className="flex items-center gap-2 text-[#C5D0DF] cursor-pointer">
+                  <label className="flex items-center gap-2 text-[var(--color-text)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={autoProfitMoveSlBe}
@@ -1041,7 +1084,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
             </div>
 
             {/* Near-TP1 / Near-TP2 Proximity Auto-Alerts */}
-            <div className="pt-2 border-t border-[#1A2230] space-y-2">
+            <div className="pt-2 border-t border-[var(--color-border)] space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-4">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -1058,8 +1101,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       }}
                       className="accent-[#F59E0B]"
                     />
-                    <span className="text-xs text-[#C5D0DF]">
-                      Few pips to <strong className="text-white">TP1</strong>
+                    <span className="text-xs text-[var(--color-text)]">
+                      Few pips to <strong className="text-[var(--color-text)]">TP1</strong>
                     </span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -1076,14 +1119,14 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       }}
                       className="accent-[#F59E0B]"
                     />
-                    <span className="text-xs text-[#C5D0DF]">
-                      Few pips to <strong className="text-white">TP2</strong>
+                    <span className="text-xs text-[var(--color-text)]">
+                      Few pips to <strong className="text-[var(--color-text)]">TP2</strong>
                     </span>
                   </label>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-[#8B97A8]">Within</span>
+                  <span className="text-[11px] text-[var(--color-muted)]">Within</span>
                   <input
                     type="number"
                     min={1}
@@ -1094,9 +1137,9 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       setAutoNearTpBufferInput(e.target.value);
                     }}
                     aria-label="Near TP pip buffer"
-                    className="w-14 bg-[#131924] border border-[#243044] rounded px-2 py-1 text-xs font-mono tabular-nums text-white outline-none"
+                    className="w-14 bg-[var(--color-background)] border border-[var(--color-border-strong)] rounded px-2 py-1 text-xs font-mono tabular-nums text-[var(--color-text)] outline-none"
                   />
-                  <span className="text-[11px] font-mono text-[#8B97A8]">
+                  <span className="text-[11px] font-mono text-[var(--color-muted)]">
                     {pipsSummary.unitSuffix}
                   </span>
                   <button
@@ -1105,7 +1148,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       setNearBufferTouched(false);
                       setAutoNearTpBufferInput(String(pipsSummary.suggestedNearTpBufferPips));
                     }}
-                    className="px-2 py-1 text-[10px] font-mono bg-[#131924] hover:bg-[#1B2434] border border-[#243044] text-[#F59E0B] rounded cursor-pointer whitespace-nowrap"
+                    className="px-2 py-1 text-[10px] font-mono bg-[var(--color-background)] hover:bg-[var(--color-surface-elevated)] border border-[var(--color-border-strong)] text-[#F59E0B] rounded cursor-pointer whitespace-nowrap"
                   >
                     Auto ({pipsSummary.suggestedNearTpBufferPips}
                     {pipsSummary.unitSuffix === 'pts' ? 'pts' : 'p'})
@@ -1114,7 +1157,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
               </div>
 
               {(nearTp1TriggerPrice || nearTp2TriggerPrice) && (
-                <div className="pl-1 flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#8B97A8]">
+                <div className="pl-1 flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[var(--color-muted)]">
                   {nearTp1TriggerPrice && (
                     <span>
                       Near TP1 @ <strong className="text-[#F59E0B]">{nearTp1TriggerPrice}</strong>
@@ -1133,11 +1176,11 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
           {dispatchAlerts && (
             <div className="space-y-2.5">
               {(isVip || vipTelegramConfigured) && (
-                <div className="px-3 py-2.5 border border-[#1E2532] bg-[#10151F] rounded-md space-y-2">
+                <div className="px-3 py-2.5 border border-[var(--color-border)] bg-[var(--color-surface)] rounded-md space-y-2">
                   {isVip ? (
                     <>
                       <label className="flex items-center justify-between gap-2 cursor-pointer">
-                        <span className="text-xs font-semibold text-white">
+                        <span className="text-xs font-semibold text-[var(--color-text)]">
                           Share to VIP Telegram Channel Only (Skip Free Teaser)
                         </span>
                         <input
@@ -1159,7 +1202,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     </>
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#C5D0DF]">
+                      <span className="text-xs font-medium text-[var(--color-text)]">
                         Telegram Channel Target
                       </span>
                       <select
@@ -1167,7 +1210,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                         onChange={(e) =>
                           setTargetChannel(e.target.value as TelegramTargetChannel)
                         }
-                        className="bg-[#131924] border border-[#243044] rounded px-2.5 py-1 text-xs text-white outline-none"
+                        className="bg-[var(--color-background)] border border-[var(--color-border-strong)] rounded px-2.5 py-1 text-xs text-[var(--color-text)] outline-none"
                       >
                         <option value="AUTO">Free Channel Only</option>
                         <option value="VIP_ONLY">VIP Channel Only (Unlocked)</option>
@@ -1178,15 +1221,15 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border border-[#1E2532] bg-[#10151F] rounded-md">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border border-[var(--color-border)] bg-[var(--color-surface)] rounded-md">
                 <label className="flex items-center gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={includeLinks}
                     onChange={(e) => setIncludeLinks(e.target.checked)}
-                    className="accent-[#3B82F6]"
+                    className="accent-[var(--color-accent)]"
                   />
-                  <span className="text-xs text-[#C5D0DF]">
+                  <span className="text-xs text-[var(--color-text)]">
                     Include website &amp; Live Q&amp;A links (optional)
                   </span>
                 </label>
@@ -1194,7 +1237,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowTelegramPreview((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3B82F6] hover:text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                   {showTelegramPreview ? 'Hide Preview' : 'Preview Telegram'}
@@ -1202,23 +1245,23 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
               </div>
 
               {showTelegramPreview && (
-                <div className="p-3 bg-[#090C11] border border-[#243044] rounded-md space-y-2.5">
+                <div className="p-3 bg-[var(--color-background)] border border-[var(--color-border-strong)] rounded-md space-y-2.5">
                   <div className="space-y-1">
                     <div className="text-[11px] font-semibold text-[#F59E0B]">
                       {isVip || targetChannel === 'VIP_ONLY' || targetChannel === 'BOTH'
                         ? 'VIP Telegram Channel Preview (Unlocked Levels)'
                         : 'Telegram Channel Preview'}
                     </div>
-                    <pre className="text-[11px] font-mono text-[#C5D0DF] whitespace-pre-wrap leading-relaxed">
+                    <pre className="text-[11px] font-mono text-[var(--color-text)] whitespace-pre-wrap leading-relaxed">
                       {telegramPreviewText}
                     </pre>
                   </div>
                   {telegramFreeTeaserPreview && (
-                    <div className="pt-2 border-t border-[#1E2532] space-y-1">
-                      <div className="text-[11px] font-semibold text-[#3B82F6]">
+                    <div className="pt-2 border-t border-[var(--color-border)] space-y-1">
+                      <div className="text-[11px] font-semibold text-[var(--color-accent)]">
                         Free Telegram Channel Preview (Locked Teaser)
                       </div>
-                      <pre className="text-[11px] font-mono text-[#8B97A8] whitespace-pre-wrap leading-relaxed">
+                      <pre className="text-[11px] font-mono text-[var(--color-muted)] whitespace-pre-wrap leading-relaxed">
                         {telegramFreeTeaserPreview}
                       </pre>
                     </div>
@@ -1229,37 +1272,37 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
           )}
 
           {/* Exness Position Sizing & Pip Calculator Widget */}
-          <div className="border border-[#1E2532] bg-[#0E141E] rounded-md p-3.5 space-y-3">
+          <div className="border border-[var(--color-border)] bg-[var(--color-surface)] rounded-md p-3.5 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white flex items-center gap-2">
+              <span className="text-xs font-semibold text-[var(--color-text)] flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
                 Exness Lot &amp; Pip Calculator
               </span>
               <button
                 type="button"
                 onClick={() => setShowPositionCalculator((v) => !v)}
-                className="text-[11px] font-medium text-[#3B82F6] hover:text-white cursor-pointer"
+                className="text-[11px] font-medium text-[var(--color-accent)] hover:text-[var(--color-text)] cursor-pointer"
               >
                 {showPositionCalculator ? 'Hide Calculator' : 'Show Pip & Lot Calculator'}
               </button>
             </div>
 
             {showPositionCalculator && (
-              <div className="space-y-3 pt-2 border-t border-[#18202C] text-xs">
+              <div className="space-y-3 pt-2 border-t border-[var(--color-border)] text-xs">
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="space-y-1">
-                    <span className="text-[#8B97A8] text-[11px]">Account Balance ($)</span>
+                    <span className="text-[var(--color-muted)] text-[11px]">Account Balance ($)</span>
                     <input
                       type="number"
                       min={100}
                       step={100}
                       value={accountBalanceInput}
                       onChange={(e) => setAccountBalanceInput(e.target.value)}
-                      className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#3B82F6] rounded px-2.5 py-1.5 text-white font-mono tabular-nums outline-none"
+                      className="w-full bg-[var(--color-background)] border border-[var(--color-border)] focus:border-[var(--color-accent)] rounded px-2.5 py-1.5 text-[var(--color-text)] font-mono tabular-nums outline-none"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[#8B97A8] text-[11px]">Risk Limit (%)</span>
+                    <span className="text-[var(--color-muted)] text-[11px]">Risk Limit (%)</span>
                     <input
                       type="number"
                       min={0.1}
@@ -1267,35 +1310,35 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                       step={0.1}
                       value={riskPercentInput}
                       onChange={(e) => setRiskPercentInput(e.target.value)}
-                      className="w-full bg-[#131924] border border-[#1E2532] focus:border-[#3B82F6] rounded px-2.5 py-1.5 text-white font-mono tabular-nums outline-none"
+                      className="w-full bg-[var(--color-background)] border border-[var(--color-border)] focus:border-[var(--color-accent)] rounded px-2.5 py-1.5 text-[var(--color-text)] font-mono tabular-nums outline-none"
                     />
                   </label>
                 </div>
 
                 {positionSizeResult ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#090C11] border border-[#1E2532] rounded-md p-3 font-mono text-center">
-                    <div className="bg-[#121822] p-2 rounded border border-[#1E2532]">
-                      <div className="text-[10px] text-[#8B97A8] uppercase tracking-wider">Pip Distance</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[var(--color-background)] border border-[var(--color-border)] rounded-md p-3 font-mono text-center">
+                    <div className="bg-[var(--color-surface-elevated)] p-2 rounded border border-[var(--color-border)]">
+                      <div className="text-[10px] text-[var(--color-muted)] uppercase tracking-wider">Pip Distance</div>
                       <div className="text-[#34D399] font-bold text-sm mt-0.5">
-                        {positionSizeResult.stopPips.toFixed(1)} <span className="text-[10px] text-[#8B97A8]">{positionSizeResult.pipUnitLabel}</span>
+                        {positionSizeResult.stopPips.toFixed(1)} <span className="text-[10px] text-[var(--color-muted)]">{positionSizeResult.pipUnitLabel}</span>
                       </div>
                     </div>
-                    <div className="bg-[#121822] p-2 rounded border border-[#1E2532]">
-                      <div className="text-[10px] text-[#8B97A8] uppercase tracking-wider">Risk Amount</div>
-                      <div className="text-white font-semibold text-sm mt-0.5">
+                    <div className="bg-[var(--color-surface-elevated)] p-2 rounded border border-[var(--color-border)]">
+                      <div className="text-[10px] text-[var(--color-muted)] uppercase tracking-wider">Risk Amount</div>
+                      <div className="text-[var(--color-text)] font-semibold text-sm mt-0.5">
                         ${positionSizeResult.riskAmount.toFixed(0)}
                       </div>
                     </div>
-                    <div className="bg-[#121822] p-2 rounded border border-[#1E2532]">
-                      <div className="text-[10px] text-[#8B97A8] uppercase tracking-wider">Exness Lot Size</div>
+                    <div className="bg-[var(--color-surface-elevated)] p-2 rounded border border-[var(--color-border)]">
+                      <div className="text-[10px] text-[var(--color-muted)] uppercase tracking-wider">Exness Lot Size</div>
                       <div className="text-[#10B981] font-extrabold text-sm mt-0.5">
                         {positionSizeResult.recommendedLots.toFixed(2)}{' '}
-                        <span className="text-[10px] font-normal text-[#8B97A8]">{positionSizeResult.unitLabel}</span>
+                        <span className="text-[10px] font-normal text-[var(--color-muted)]">{positionSizeResult.unitLabel}</span>
                       </div>
                     </div>
-                    <div className="bg-[#121822] p-2 rounded border border-[#1E2532]">
-                      <div className="text-[10px] text-[#8B97A8] uppercase tracking-wider">TP1 Profit / R:R</div>
-                      <div className="text-[#3B82F6] font-semibold text-xs mt-0.5">
+                    <div className="bg-[var(--color-surface-elevated)] p-2 rounded border border-[var(--color-border)]">
+                      <div className="text-[10px] text-[var(--color-muted)] uppercase tracking-wider">TP1 Profit / R:R</div>
+                      <div className="text-[var(--color-accent)] font-semibold text-xs mt-0.5">
                         {positionSizeResult.projectedTp1Profit !== null
                           ? `+$${positionSizeResult.projectedTp1Profit.toFixed(0)}${positionSizeResult.rrRatio ? ` (${positionSizeResult.rrRatio.toFixed(1)}R)` : ''}`
                           : '—'}
@@ -1303,30 +1346,32 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <p className="text-[11px] text-[#8B97A8] italic text-center py-2 bg-[#121822] rounded border border-[#1E2532]">
+                  <p className="text-[11px] text-[var(--color-muted)] italic text-center py-2 bg-[var(--color-surface-elevated)] rounded border border-[var(--color-border)]">
                     Enter valid Entry and Stop Loss prices above to auto-calculate pips and Exness lot size.
                   </p>
                 )}
               </div>
             )}
           </div>
+            </div>
+          </details>
 
           {error && <p className="text-xs text-[#EF4444]">{error}</p>}
 
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#1E2532]">
+          <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 sm:-mx-6 sm:px-6">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-[#8B97A8] hover:text-white cursor-pointer"
+              className="rounded-md px-4 py-2.5 text-sm font-medium text-[var(--color-muted)] transition-colors hover:bg-[var(--color-surface-elevated)] hover:text-[var(--color-text)]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting || uploadingChart}
-              className="px-4 py-2 text-xs font-semibold bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-white rounded-md transition-colors cursor-pointer"
+              className="min-h-11 flex-1 rounded-md bg-[var(--color-accent)] px-5 py-2.5 text-sm font-semibold text-[var(--color-button-text)] transition-colors hover:bg-[var(--color-accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? 'Sharing...' : 'Share Trade'}
+              {submitting ? 'Publishing...' : 'Publish Trade'}
             </button>
           </div>
         </form>
