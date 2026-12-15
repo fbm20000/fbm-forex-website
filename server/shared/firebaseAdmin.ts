@@ -1,23 +1,44 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import type { Firestore, Transaction } from 'firebase-admin/firestore';
-import { FIREBASE_PROJECT_ID } from './auth.js';
+import { initializeApp, getApps, cert, applicationDefault } from 'firebase-admin/app';
+import { getFirestore, Firestore, Transaction, FieldValue } from 'firebase-admin/firestore';
+import { parseTelegramTradeOriginalMessageRef, TelegramTradeOriginalMessageRef } from './telegramTradeReplies.js';
 import type { TelegramLinkedAccount } from '../../src/types/trading.js';
 import {
   createTelegramLinkToken,
-  getTelegramLinkTokenState,
   hashTelegramLinkToken,
+  getTelegramLinkTokenState,
 } from './telegramLinkToken.js';
-import { parseTelegramTradeOriginalMessageRef } from './telegramTradeReplies.js';
-import type {
-  VipRevocationOutcome,
-  VipRevocationTarget,
-} from './vipRevocation.js';
+import type { VipRevocationTarget, VipRevocationOutcome } from './vipRevocation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const TELEGRAM_TRADE_REFS_CACHE_PATH = path.join(
+  os.tmpdir(),
+  'fbm_tg_trade_refs_cache.json'
+);
+
+function loadLocalTradeRefsCache(): Record<string, string[]> {
+  try {
+    if (fs.existsSync(TELEGRAM_TRADE_REFS_CACHE_PATH)) {
+      const raw = fs.readFileSync(TELEGRAM_TRADE_REFS_CACHE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, string[]>;
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function saveLocalTradeRefsCache(cache: Record<string, string[]>): boolean {
+  try {
+    fs.writeFileSync(TELEGRAM_TRADE_REFS_CACHE_PATH, JSON.stringify(cache), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 interface FirebaseServiceAccountJson {
   project_id?: unknown;
@@ -25,9 +46,40 @@ interface FirebaseServiceAccountJson {
   private_key?: unknown;
 }
 
+function loadFirebaseProjectId(): string {
+  const envId = process.env.FIREBASE_PROJECT_ID?.trim();
+  if (envId) return envId;
+
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '..', '..', 'firebase-applet-config.json'),
+    '/var/task/firebase-applet-config.json',
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+        projectId?: unknown;
+      };
+      if (
+        typeof parsed.projectId === 'string' &&
+        parsed.projectId.trim()
+      ) {
+        return parsed.projectId.trim();
+      }
+    } catch {}
+  }
+  return '';
+}
+
+export const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+
 let cachedFirestore: Firestore | null = null;
 
 function loadFirebaseDatabaseId(): string {
+  const envDbId = process.env.FIREBASE_DATABASE_ID?.trim();
+  if (envDbId) return envDbId;
+
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(__dirname, '..', '..', 'firebase-applet-config.json'),
@@ -56,6 +108,44 @@ function loadFirebaseDatabaseId(): string {
 
 export const FIREBASE_DATABASE_ID = loadFirebaseDatabaseId();
 
+function parseServiceAccountJson(rawInput: string): FirebaseServiceAccountJson {
+  const candidates: string[] = [rawInput];
+  const unquoted =
+    (rawInput.startsWith("'") && rawInput.endsWith("'")) ||
+    (rawInput.startsWith('"') && rawInput.endsWith('"'))
+      ? rawInput.slice(1, -1).trim()
+      : null;
+  if (unquoted) {
+    candidates.push(unquoted);
+    if (unquoted.includes('\\"')) {
+      candidates.push(unquoted.replace(/\\"/g, '"'));
+    }
+  }
+  if (/^[A-Za-z0-9+/=_-]+$/.test(rawInput) && rawInput.length > 40) {
+    try {
+      const decoded = Buffer.from(rawInput, 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) candidates.push(decoded);
+    } catch {}
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (typeof parsed === 'string') {
+        const inner = JSON.parse(parsed);
+        if (inner && typeof inner === 'object') {
+          return inner as FirebaseServiceAccountJson;
+        }
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed as FirebaseServiceAccountJson;
+      }
+    } catch {}
+  }
+
+  throw new Error('SERVER_MISCONFIGURED: Firebase service account JSON is invalid.');
+}
+
 function getServiceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (!raw) {
@@ -64,12 +154,7 @@ function getServiceAccount() {
     );
   }
 
-  let parsed: FirebaseServiceAccountJson;
-  try {
-    parsed = JSON.parse(raw) as FirebaseServiceAccountJson;
-  } catch {
-    throw new Error('SERVER_MISCONFIGURED: Firebase service account JSON is invalid.');
-  }
+  const parsed = parseServiceAccountJson(raw);
 
   if (
     typeof parsed.project_id !== 'string' ||
@@ -93,17 +178,33 @@ function getServiceAccount() {
   };
 }
 
-function getFirebaseAdminApp() {
+export function getFirebaseAdminApp() {
   let app = getApps().find((candidate) => candidate.name === 'fbm-telegram-link');
   if (!app) {
-    const serviceAccount = getServiceAccount();
-    app = initializeApp(
-      {
-        credential: cert(serviceAccount),
-        projectId: serviceAccount.projectId,
-      },
-      'fbm-telegram-link'
-    );
+    const rawServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+    if (rawServiceAccount) {
+      const serviceAccount = getServiceAccount();
+      app = initializeApp(
+        {
+          credential: cert(serviceAccount),
+          projectId: serviceAccount.projectId,
+        },
+        'fbm-telegram-link'
+      );
+    } else {
+      if (!FIREBASE_PROJECT_ID) {
+        throw new Error(
+          'SERVER_MISCONFIGURED: Firebase projectId is missing from firebase-applet-config.json.'
+        );
+      }
+      app = initializeApp(
+        {
+          credential: applicationDefault(),
+          projectId: FIREBASE_PROJECT_ID,
+        },
+        'fbm-telegram-link'
+      );
+    }
   }
   return app;
 }
@@ -134,15 +235,28 @@ export async function getTelegramTradeOriginalMessageRefs(
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(tradeId)) {
     throw new Error('Invalid shared trade ID for Telegram message lookup.');
   }
-  const snapshot = await getFirebaseAdminFirestore()
-    .collection('telegramTradeMessageRefs')
-    .doc(tradeId)
-    .get();
-  const refs = snapshot.get('originalMessageRefs');
-  if (!Array.isArray(refs)) return [];
-  return refs.filter(
-    (ref): ref is string => parseTelegramTradeOriginalMessageRef(ref) !== null
-  );
+  try {
+    const snapshot = await getFirebaseAdminFirestore()
+      .collection('telegramTradeMessageRefs')
+      .doc(tradeId)
+      .get();
+    const refs = snapshot.get('originalMessageRefs');
+    if (Array.isArray(refs)) {
+      return refs.filter(
+        (ref): ref is string => parseTelegramTradeOriginalMessageRef(ref) !== null
+      );
+    }
+  } catch {
+    // Fallback to local cache if Firebase Admin is unconfigured/unavailable
+  }
+  const localCache = loadLocalTradeRefsCache();
+  const cachedRefs = localCache[tradeId];
+  if (Array.isArray(cachedRefs)) {
+    return cachedRefs.filter(
+      (ref): ref is string => parseTelegramTradeOriginalMessageRef(ref) !== null
+    );
+  }
+  return [];
 }
 
 export async function saveTelegramTradeOriginalMessageRefs(
@@ -152,42 +266,56 @@ export async function saveTelegramTradeOriginalMessageRefs(
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(tradeId)) {
     throw new Error('Invalid shared trade ID for Telegram message persistence.');
   }
-  const parsedRefs = refs.map(parseTelegramTradeOriginalMessageRef);
+  const parsedRefs = refs
+    .map(parseTelegramTradeOriginalMessageRef)
+    .filter((ref): ref is TelegramTradeOriginalMessageRef => ref !== null);
   if (
     refs.length < 1 ||
     refs.length > 2 ||
-    parsedRefs.some((ref) => ref === null) ||
-    new Set(parsedRefs.map((ref) => ref?.channel)).size !== parsedRefs.length
+    parsedRefs.length !== refs.length ||
+    new Set(parsedRefs.map((ref) => ref.channel)).size !== parsedRefs.length
   ) {
     throw new Error('Invalid original Telegram trade message references.');
   }
 
-  await getFirebaseAdminFirestore()
-    .collection('telegramTradeMessageRefs')
-    .doc(tradeId)
-    .set({
-      tradeId,
-      originalMessageRefs: refs,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+  const localCache = loadLocalTradeRefsCache();
+  localCache[tradeId] = refs;
+  const localSaved = saveLocalTradeRefsCache(localCache);
+
+  try {
+    await getFirebaseAdminFirestore()
+      .collection('telegramTradeMessageRefs')
+      .doc(tradeId)
+      .set({
+        tradeId,
+        originalMessageRefs: refs,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+  } catch (error) {
+    if (!localSaved) {
+      throw error;
+    }
+    console.warn(
+      `Persisted original Telegram message references for ${tradeId} to local fallback cache (Firestore Admin unavailable):`,
+      error instanceof Error ? error.message : error
+    );
+  }
 }
 
 export class TelegramAccountLinkError extends Error {
-  constructor(
-    message: string,
-    public readonly statusCode: number
-  ) {
+  readonly statusCode: number;
+  constructor(message: string, statusCode: number) {
     super(message);
+    this.statusCode = statusCode;
     this.name = 'TelegramAccountLinkError';
   }
 }
 
 export class TelegramLinkTokenError extends Error {
-  constructor(
-    message: string,
-    public readonly statusCode: number
-  ) {
+  readonly statusCode: number;
+  constructor(message: string, statusCode: number) {
     super(message);
+    this.statusCode = statusCode;
     this.name = 'TelegramLinkTokenError';
   }
 }

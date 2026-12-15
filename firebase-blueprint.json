@@ -187,6 +187,10 @@
           "type": "boolean",
           "description": "When true, moves Stop Loss to breakeven when the Running in Profit pip milestone triggers."
         },
+        "autoTp1MoveSlBe": {
+          "type": "boolean",
+          "description": "When true, moves Stop Loss to breakeven when TP1 is hit."
+        },
         "autoNearTp1Enabled": {
           "type": "boolean",
           "description": "When true, dispatches an approaching-TP1 Telegram alert when live price is within buffer pips of TP1."

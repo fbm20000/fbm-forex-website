@@ -6,6 +6,8 @@ export function escapeTelegramHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export type TradeAlertOutcomeHint = 'TP2_HIT' | 'BREAKEVEN' | 'MANUAL_CLOSE';
+
 export interface TradeAlertFormatInput {
   symbol: string;
   side: string;
@@ -28,6 +30,7 @@ export interface TradeAlertFormatInput {
   movedToBreakeven?: boolean;
   includeLinks?: boolean;
   editedInPlace?: boolean;
+  outcomeHint?: TradeAlertOutcomeHint;
   tradesUrl?: string;
   liveChatUrl?: string;
 }
@@ -39,12 +42,8 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
 } {
   const directionEmoji = input.side === 'BUY' ? '🟢' : '🔴';
   const orderType = input.orderType || 'OFF';
-  const sideLabel =
-    orderType === 'LIMIT'
-      ? `${input.side} Limit`
-      : orderType === 'MARKET'
-      ? `${input.side} Market`
-      : input.side;
+  const isLimit = orderType === 'LIMIT';
+  const sideDisplay = isLimit ? `${input.side} Limit` : input.side;
   const riskPct = input.riskPct || 'Off';
   const tp1 = (input.tp1 || '').trim();
   const tp2 = (input.tp2 || '').trim();
@@ -84,7 +83,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ? Math.max(0, input.nearTpRemainingPips)
         : undefined;
 
-    const badge = isNearTp2 ? '🚀' : '🔥';
+    const badge = isNearTp2 ? '🎯' : '🔥';
     const statusTitle = `APPROACHING ${targetNum}`;
     const runningStr =
       runPips !== undefined && runPips > 0
@@ -94,10 +93,10 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       remPips !== undefined ? `${remPips.toFixed(1)} pips away from ` : 'close to ';
     const priceSuffix = showTargetPrice ? ` (${targetPrice})` : '';
 
-    const statusSentencePlain = `Our ${sideLabel} on ${input.symbol} (${input.timeframe}) is ${remStr}${targetNum}${priceSuffix}${runningStr}.`;
-    const statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(
-      sideLabel
-    )}</b> on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(
+    const statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) is ${remStr}${targetNum}${priceSuffix}${runningStr}.`;
+    const statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(
+      input.symbol
+    )}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(
       input.timeframe
     )}) is ${escapeTelegramHtml(remStr)}<b>${targetNum}${
       showTargetPrice ? ` (<code>${escapeTelegramHtml(targetPrice!)}</code>)` : ''
@@ -107,24 +106,20 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         : ''
     }.`;
 
-    headline = `${vipPrefix}${statusTitle}: ${sideLabel} ${input.symbol} (${input.timeframe})`;
+    headline = `${vipPrefix}${statusTitle}: ${sideDisplay} ${input.symbol} (${input.timeframe})`;
 
     const htmlSections = [
       `${badge} <b>FBM FOREX — ${vipTag}${statusTitle}</b>`,
       statusSentenceHtml,
-      showTargetPrice && input.movedToBreakeven
-        ? '🛡 Stop Loss is protected at breakeven.'
-        : '',
-      notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
+      input.movedToBreakeven ? '🛡 Stop Loss is at breakeven.' : '',
+      notes ? `📝 <b>Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
     ].filter(Boolean);
 
     const plainSections = [
       `FBM FOREX — ${vipTag}${statusTitle}`,
       statusSentencePlain,
-      showTargetPrice && input.movedToBreakeven
-        ? 'Stop Loss is protected at breakeven.'
-        : '',
-      notes ? `Analyst Notes:\n${notes}` : '',
+      input.movedToBreakeven ? 'Stop Loss is at breakeven.' : '',
+      notes ? `Notes:\n${notes}` : '',
     ].filter(Boolean);
 
     htmlText = htmlSections.join('\n\n');
@@ -138,24 +133,34 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
   ) {
     const vipPrefix = input.isVip ? '[VIP] ' : '';
     const vipTag = input.isVip ? 'VIP ' : '';
-    const hasPositiveRunningPips =
-      hasResult && input.resultPips! > 0;
+    const hasPositiveRunningPips = hasResult && input.resultPips! > 0;
+    const isTp2Hit =
+      input.status === 'CLOSED_WIN' && input.outcomeHint === 'TP2_HIT';
+    const isBreakevenClose =
+      input.status === 'CLOSED_WIN' && input.outcomeHint === 'BREAKEVEN';
+    const isManualClose =
+      (input.status === 'CLOSED_WIN' || input.status === 'CLOSED_LOSS') &&
+      input.outcomeHint === 'MANUAL_CLOSE';
 
     let pipsLinePlain = '';
     let pipsLineHtml = '';
     if (input.status !== 'IN_PROFIT' && (hasResult || hasPartial)) {
       if (hasPartial && hasResult) {
         const totalStr = `${totalSettledPips >= 0 ? '+' : ''}${totalSettledPips.toFixed(1)} pips`;
-        const partStr = `${input.partialPips! >= 0 ? '+' : ''}${input.partialPips!.toFixed(1)}p partial`;
-        const runStr = `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)}p runner`;
+        const partStr = `${input.partialPips! >= 0 ? '+' : ''}${input.partialPips!.toFixed(1)}p TP1`;
+        const runStr = isBreakevenClose
+          ? `${input.resultPips!.toFixed(1)}p remaining`
+          : isTp2Hit
+          ? `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)}p TP2`
+          : `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)}p final`;
         pipsLinePlain = `Result: ${totalStr} (${partStr}, ${runStr})`;
         pipsLineHtml = `• <b>Result:</b> <b>${escapeTelegramHtml(totalStr)}</b> (${escapeTelegramHtml(partStr)}, ${escapeTelegramHtml(runStr)})`;
       } else if (hasPartial && !hasResult) {
-        const partStr = `${input.partialPips! >= 0 ? '+' : ''}${input.partialPips!.toFixed(1)} pips banked`;
-        pipsLinePlain = `Secured: ${partStr}`;
-        pipsLineHtml = `• <b>Secured:</b> <b>${escapeTelegramHtml(partStr)}</b>`;
+        const partStr = `${input.partialPips! >= 0 ? '+' : ''}${input.partialPips!.toFixed(1)} pips`;
+        pipsLinePlain = `Profit Secured: ${partStr}`;
+        pipsLineHtml = `• <b>Profit Secured:</b> <b>${escapeTelegramHtml(partStr)}</b>`;
       } else if (hasResult) {
-        const resStr = `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)} pips`;
+        const resStr = `${input.resultPips! > 0 ? '+' : ''}${input.resultPips!.toFixed(1)} pips`;
         pipsLinePlain = `Result: ${resStr}`;
         pipsLineHtml = `• <b>Result:</b> <b>${escapeTelegramHtml(resStr)}</b>`;
       }
@@ -164,30 +169,57 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
     let badge = '📈';
     let statusTitle = 'RUNNING IN PROFIT';
     let statusSentencePlain = hasPositiveRunningPips
-      ? `Our ${sideLabel} on ${input.symbol} (${input.timeframe}) is running +${input.resultPips!.toFixed(1)} pips in profit.`
-      : `Our ${sideLabel} on ${input.symbol} (${input.timeframe}) is running in profit.`;
+      ? `${input.symbol} (${sideDisplay}, ${input.timeframe}) is running +${input.resultPips!.toFixed(1)} pips in profit.`
+      : `${input.symbol} (${sideDisplay}, ${input.timeframe}) is running in profit.`;
     let statusSentenceHtml = hasPositiveRunningPips
-      ? `Our ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is running <b>+${escapeTelegramHtml(input.resultPips!.toFixed(1))} pips</b> in profit.`
-      : `Our ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is running in profit.`;
+      ? `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) is running <b>+${escapeTelegramHtml(input.resultPips!.toFixed(1))} pips</b> in profit.`
+      : `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) is running in profit.`;
 
     if (input.status === 'TP1_HIT') {
       badge = '🎯';
-      statusTitle = 'TP1 SECURED';
-      statusSentencePlain = `Take Profit 1 has been reached on ${input.symbol} (${sideLabel}, ${input.timeframe}).`;
-      statusSentenceHtml = `Take Profit 1 has been reached on <b>${escapeTelegramHtml(input.symbol)}</b> (${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b>, ${escapeTelegramHtml(input.timeframe)}).`;
+      statusTitle = 'TP1 HIT';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) hit TP1.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) hit <b>TP1</b>.`;
+    } else if (isTp2Hit) {
+      badge = '✅';
+      statusTitle = 'TP2 HIT';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) hit TP2. Trade closed in profit.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) hit <b>TP2</b>. Trade closed in profit.`;
+    } else if (isBreakevenClose) {
+      badge = '🛡';
+      statusTitle = 'CLOSED AT BREAKEVEN';
+      statusSentencePlain =
+        hasPartial && input.partialPips! > 0
+          ? `${input.symbol} (${sideDisplay}, ${input.timeframe}) closed the remaining position at breakeven after TP1.`
+          : `${input.symbol} (${sideDisplay}, ${input.timeframe}) closed at breakeven.`;
+      statusSentenceHtml =
+        hasPartial && input.partialPips! > 0
+          ? `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) closed the remaining position at breakeven after TP1.`
+          : `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) closed at breakeven.`;
+    } else if (isManualClose && input.status === 'CLOSED_WIN') {
+      badge = '✅';
+      statusTitle = 'TRADE CLOSED';
+      const inProfitSuffix = !hasResult || input.resultPips! >= 0 ? ' in profit' : '';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) closed manually${inProfitSuffix}.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) closed manually${inProfitSuffix}.`;
+    } else if (isManualClose && input.status === 'CLOSED_LOSS') {
+      badge = '🛑';
+      statusTitle = 'TRADE CLOSED';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) closed manually.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) closed manually.`;
     } else if (input.status === 'CLOSED_WIN') {
       badge = '✅';
       statusTitle = 'TRADE CLOSED IN PROFIT';
-      statusSentencePlain = `Our ${sideLabel} on ${input.symbol} (${input.timeframe}) has closed in profit.`;
-      statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) has closed in profit.`;
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) closed in profit.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) closed in profit.`;
     } else if (input.status === 'CLOSED_LOSS') {
       badge = '🛑';
-      statusTitle = 'TRADE STOPPED OUT';
-      statusSentencePlain = `Our ${sideLabel} on ${input.symbol} (${input.timeframe}) hit Stop Loss and is now closed.`;
-      statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) hit Stop Loss and is now closed.`;
+      statusTitle = 'STOP LOSS HIT';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) hit Stop Loss. Trade closed.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) hit Stop Loss. Trade closed.`;
     }
 
-    headline = `${vipPrefix}${statusTitle}: ${sideLabel} ${input.symbol} (${input.timeframe})`;
+    headline = `${vipPrefix}${statusTitle}: ${sideDisplay} ${input.symbol} (${input.timeframe})`;
 
     const htmlSections = [
       `${badge} <b>FBM FOREX — ${vipTag}${escapeTelegramHtml(statusTitle)}</b>`,
@@ -196,7 +228,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ? '🛡 Stop Loss moved to breakeven.'
         : '',
       pipsLineHtml,
-      notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
+      notes ? `📝 <b>Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
     ].filter(Boolean);
 
     const plainSections = [
@@ -206,7 +238,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         ? 'Stop Loss moved to breakeven.'
         : '',
       pipsLinePlain,
-      notes ? `Analyst Notes:\n${notes}` : '',
+      notes ? `Notes:\n${notes}` : '',
     ].filter(Boolean);
 
     htmlText = htmlSections.join('\n\n');
@@ -214,59 +246,40 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
   } else {
     let badge = '📊';
     let statusTitle = 'NEW TRADE SETUP';
-    let statusSentencePlain = `A new ${sideLabel} setup on ${input.symbol} (${input.timeframe}) is now active.`;
-    let statusSentenceHtml = `A new ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> setup on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is now live on the desk.`;
+
+    let statusSentencePlain = '';
+    let statusSentenceHtml = '';
 
     if (input.eventKind === 'TRADE_UPDATE') {
       if (input.editedInPlace) {
-        badge = '📊';
-        statusTitle = 'TRADE SETUP (UPDATED)';
-        statusSentencePlain = `Our ${sideLabel} setup on ${input.symbol} (${input.timeframe}) has been updated. Current levels below:`;
-        statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(
-          sideLabel
-        )}</b> setup on <b>${escapeTelegramHtml(
-          input.symbol
-        )}</b> (${escapeTelegramHtml(
-          input.timeframe
-        )}) has been updated. Current levels below:`;
+        statusTitle = 'TRADE UPDATED';
+        statusSentencePlain = `Updated ${sideDisplay} — ${input.symbol} (${input.timeframe})`;
+        statusSentenceHtml = `${directionEmoji} <b>Updated ${escapeTelegramHtml(sideDisplay)} — ${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)})`;
       } else {
         badge = '🔄';
-        statusTitle = 'TRADE LEVELS UPDATED';
-        statusSentencePlain = `The setup levels for our ${sideLabel} trade on ${input.symbol} (${input.timeframe}) have been updated. Please review the latest prices below.`;
-        statusSentenceHtml = `The setup levels for our ${directionEmoji} <b>${escapeTelegramHtml(
-          sideLabel
-        )}</b> trade on <b>${escapeTelegramHtml(
-          input.symbol
-        )}</b> (${escapeTelegramHtml(
-          input.timeframe
-        )}) have been updated. Please review the latest prices below.`;
+        statusTitle = 'TRADE UPDATED';
+        statusSentencePlain = `Updated levels for ${input.symbol} (${sideDisplay}, ${input.timeframe})`;
+        statusSentenceHtml = `${directionEmoji} <b>Updated levels for ${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)})`;
       }
     } else if (input.status === 'ACTIVE') {
       if (input.eventKind === 'LIMIT_FILLED') {
         badge = '🎯';
-        statusTitle = 'LIMIT ORDER ACTIVE';
-        statusSentencePlain = `Our ${input.side} Limit order on ${input.symbol} (${input.timeframe}) reached entry (${input.entryPrice}) and the trade is now active.`;
-        statusSentenceHtml = `Our ${directionEmoji} <b>${escapeTelegramHtml(
-          input.side
-        )} Limit</b> order on <b>${escapeTelegramHtml(
-          input.symbol
-        )}</b> (${escapeTelegramHtml(
-          input.timeframe
-        )}) reached entry (<code>${escapeTelegramHtml(
-          input.entryPrice
-        )}</code>) and the trade is now active.`;
+        statusTitle = 'LIMIT ORDER ACTIVATED';
+        statusSentencePlain = `${input.side} Limit on ${input.symbol} (${input.timeframe}) is now active at ${input.entryPrice}.`;
+        statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.side)} Limit on ${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is now active at <code>${escapeTelegramHtml(input.entryPrice)}</code>.`;
       } else if (input.eventKind === 'OUTCOME_UPDATE') {
         badge = '🔔';
         statusTitle = 'TRADE REOPENED';
-        statusSentencePlain = `The ${sideLabel} setup on ${input.symbol} (${input.timeframe}) has been reopened and is active again.`;
-        statusSentenceHtml = `The ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> setup on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) has been reopened and is active again.`;
-      } else if (input.isVip) {
-        statusSentencePlain = unlockVipLevels
-          ? `VIP Member Signal: A new ${sideLabel} setup on ${input.symbol} (${input.timeframe}) is now active.`
-          : `A new VIP ${sideLabel} setup on ${input.symbol} (${input.timeframe}) has just been published.`;
-        statusSentenceHtml = unlockVipLevels
-          ? `👑 <b>VIP Signal:</b> A new ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> setup on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) is now active.`
-          : `A new <b>VIP</b> ${directionEmoji} <b>${escapeTelegramHtml(sideLabel)}</b> setup on <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)}) has just been published.`;
+        statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) is active again.`;
+        statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) is active again.`;
+      } else if (isLimit) {
+        statusTitle = `${input.side} LIMIT`;
+        statusSentencePlain = `${input.side} Limit — ${input.symbol} (${input.timeframe})`;
+        statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.side)} Limit — ${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(input.timeframe)})`;
+      } else {
+        statusTitle = `${input.side} NOW`;
+        statusSentencePlain = `${input.side} ${input.symbol} Now (${input.timeframe})`;
+        statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.side)} ${escapeTelegramHtml(input.symbol)} Now</b> (${escapeTelegramHtml(input.timeframe)})`;
       }
     }
 
@@ -275,10 +288,10 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       input.eventKind !== 'TRADE_UPDATE' && hasResult
         ? `${input.resultPips! >= 0 ? '+' : ''}${input.resultPips!.toFixed(1)} pips`
         : '';
-    const entryLabel = input.orderType === 'LIMIT' ? 'Limit Entry' : 'Entry Price';
+    const entryLabel = isLimit ? 'Limit Entry' : 'Entry Price';
     const vipPrefix = input.isVip ? '[VIP] ' : '';
     const vipHeaderTag = input.isVip ? 'VIP ' : '';
-    headline = `${vipPrefix}${statusTitle}: ${sideLabel} ${input.symbol} (${input.timeframe})`;
+    headline = `${vipPrefix}${statusTitle}: ${sideDisplay} ${input.symbol} (${input.timeframe})`;
 
     if (input.isVip && !unlockVipLevels) {
       const htmlSections = [
@@ -286,14 +299,14 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         statusSentenceHtml,
         [
           `• <b>Pair:</b> ${escapeTelegramHtml(input.symbol)} (${escapeTelegramHtml(input.timeframe)})`,
-          `• <b>Direction:</b> ${escapeTelegramHtml(sideLabel)}`,
-          hasRisk ? `• <b>Suggested Risk:</b> ${escapeTelegramHtml(riskPct)}` : '',
+          `• <b>Direction:</b> ${escapeTelegramHtml(sideDisplay)}`,
+          hasRisk ? `• <b>Risk:</b> ${escapeTelegramHtml(riskPct)}` : '',
           pipsStr ? `• <b>Result:</b> <b>${escapeTelegramHtml(pipsStr)}</b>` : '',
         ]
           .filter(Boolean)
           .join('\n'),
-        notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
-        '🔒 <i>Exact Entry, Stop Loss, and Take Profit levels are unlocked for approved VIP members on the fbm forex website.</i>',
+        notes ? `📝 <b>Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
+        '🔒 <i>Entry, SL, and TP levels are for VIP members on the website.</i>',
       ].filter(Boolean);
 
       const plainSections = [
@@ -301,14 +314,14 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         statusSentencePlain,
         [
           `Pair: ${input.symbol} (${input.timeframe})`,
-          `Direction: ${sideLabel}`,
-          hasRisk ? `Suggested Risk: ${riskPct}` : '',
+          `Direction: ${sideDisplay}`,
+          hasRisk ? `Risk: ${riskPct}` : '',
           pipsStr ? `Result: ${pipsStr}` : '',
         ]
           .filter(Boolean)
           .join('\n'),
-        notes ? `Analyst Notes:\n${notes}` : '',
-        'Exact Entry, Stop Loss, and Take Profit levels are unlocked for approved VIP members on the fbm forex website.',
+        notes ? `Notes:\n${notes}` : '',
+        'Entry, SL, and TP levels are for VIP members on the website.',
       ].filter(Boolean);
 
       htmlText = htmlSections.join('\n\n');
@@ -317,9 +330,9 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       const htmlDetails = [
         `• <b>${entryLabel}:</b> <code>${escapeTelegramHtml(input.entryPrice)}</code>`,
         `• <b>Stop Loss:</b> <code>${escapeTelegramHtml(input.stopLoss)}</code>`,
-        tp1 ? `• <b>Take Profit 1:</b> <code>${escapeTelegramHtml(tp1)}</code>` : '',
-        tp2 ? `• <b>Take Profit 2:</b> <code>${escapeTelegramHtml(tp2)}</code>` : '',
-        hasRisk ? `• <b>Suggested Risk:</b> ${escapeTelegramHtml(riskPct)}` : '',
+        tp1 ? `• <b>TP1:</b> <code>${escapeTelegramHtml(tp1)}</code>` : '',
+        tp2 ? `• <b>TP2:</b> <code>${escapeTelegramHtml(tp2)}</code>` : '',
+        hasRisk ? `• <b>Risk:</b> ${escapeTelegramHtml(riskPct)}` : '',
         pipsStr ? `• <b>Result:</b> <b>${escapeTelegramHtml(pipsStr)}</b>` : '',
       ]
         .filter(Boolean)
@@ -328,9 +341,9 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       const plainDetails = [
         `${entryLabel}: ${input.entryPrice}`,
         `Stop Loss: ${input.stopLoss}`,
-        tp1 ? `Take Profit 1: ${tp1}` : '',
-        tp2 ? `Take Profit 2: ${tp2}` : '',
-        hasRisk ? `Suggested Risk: ${riskPct}` : '',
+        tp1 ? `TP1: ${tp1}` : '',
+        tp2 ? `TP2: ${tp2}` : '',
+        hasRisk ? `Risk: ${riskPct}` : '',
         pipsStr ? `Result: ${pipsStr}` : '',
       ]
         .filter(Boolean)
@@ -340,14 +353,14 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
         `${badge} <b>FBM FOREX — ${vipHeaderTag}${escapeTelegramHtml(statusTitle)}</b>`,
         statusSentenceHtml,
         htmlDetails,
-        notes ? `📝 <b>Analyst Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
+        notes ? `📝 <b>Notes:</b>\n${escapeTelegramHtml(notes)}` : '',
       ].filter(Boolean);
 
       const plainSections = [
         `FBM FOREX — ${vipHeaderTag}${statusTitle}`,
         statusSentencePlain,
         plainDetails,
-        notes ? `Analyst Notes:\n${notes}` : '',
+        notes ? `Notes:\n${notes}` : '',
       ].filter(Boolean);
 
       htmlText = htmlSections.join('\n\n');
@@ -358,13 +371,204 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
   if (input.includeLinks) {
     const tUrl = input.tradesUrl || 'https://fbmforex.app/#trades';
     const cUrl = input.liveChatUrl || 'https://fbmforex.app/#live-chat';
-    const linkHtml = `🔗 <a href="${escapeTelegramHtml(tUrl)}">View Full Setup on Website</a>  •  <a href="${escapeTelegramHtml(cUrl)}">Join Live Q&amp;A</a>`;
-    const linkPlain = `View full setup and join Live Q&A on the website:\nWebsite: ${tUrl}\nLive Q&A: ${cUrl}`;
+    const linkHtml = `🔗 <a href="${escapeTelegramHtml(tUrl)}">View Setup on Website</a>  •  <a href="${escapeTelegramHtml(cUrl)}">Live Q&amp;A</a>`;
+    const linkPlain = `Website: ${tUrl}\nLive Q&A: ${cUrl}`;
     htmlText = `${htmlText}\n\n${linkHtml}`;
     plainText = `${plainText}\n\n${linkPlain}`;
   }
 
   return { headline, plainText, htmlText };
+}
+
+export interface VipPublicTeaserInput {
+  symbol: string;
+  side: string;
+  orderType?: string;
+  timeframe: string;
+  status: string;
+  eventKind: string;
+  resultPips?: number;
+  partialPips?: number;
+  outcomeHint?: TradeAlertOutcomeHint;
+  tradesUrl?: string;
+}
+
+export function buildVipPublicTeaserAlert(input: VipPublicTeaserInput): {
+  skip: boolean;
+  plainText: string;
+  htmlText: string;
+} {
+  const status = String(input.status || 'ACTIVE').toUpperCase();
+  const eventKind = String(input.eventKind || 'NEW_TRADE').toUpperCase();
+
+  if (
+    status === 'CLOSED_LOSS' ||
+    eventKind === 'NEAR_TP1' ||
+    eventKind === 'NEAR_TP2'
+  ) {
+    return { skip: true, plainText: '', htmlText: '' };
+  }
+
+  const side = input.side === 'SELL' ? 'SELL' : 'BUY';
+  const orderType = input.orderType || 'OFF';
+  const sideDisplay =
+    orderType === 'LIMIT'
+      ? `${side} Limit`
+      : orderType === 'MARKET'
+      ? `${side} Now`
+      : `${side} Now`;
+  const cleanTradesUrl =
+    input.tradesUrl && input.tradesUrl.startsWith('https://')
+      ? input.tradesUrl
+      : '';
+
+  if (eventKind === 'LIMIT_FILLED') {
+    const html = [
+      `🔒 <b>FBM FOREX — VIP LIMIT ACTIVATED</b>`,
+      `<b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(
+        side
+      )} Limit, ${escapeTelegramHtml(input.timeframe)}) is now active in VIP.`,
+      '<i>Entry, Stop Loss, and TP levels are for VIP members.</i>',
+      cleanTradesUrl
+        ? `👉 <a href="${escapeTelegramHtml(cleanTradesUrl)}">View VIP Access</a>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const plain = [
+      `FBM FOREX — VIP LIMIT ACTIVATED`,
+      `${input.symbol} (${side} Limit, ${input.timeframe}) is now active in VIP.`,
+      'Entry, Stop Loss, and TP levels are for VIP members.',
+      cleanTradesUrl ? `View VIP Access: ${cleanTradesUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return { skip: false, plainText: plain, htmlText: html };
+  }
+
+  if (eventKind === 'TRADE_UPDATE') {
+    const html = [
+      `🔒 <b>FBM FOREX — VIP TRADE UPDATED</b>`,
+      `<b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(
+        sideDisplay
+      )}, ${escapeTelegramHtml(input.timeframe)}) levels were updated in VIP.`,
+      '<i>Exact trade levels are for VIP members.</i>',
+      cleanTradesUrl
+        ? `👉 <a href="${escapeTelegramHtml(cleanTradesUrl)}">View VIP Access</a>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const plain = [
+      `FBM FOREX — VIP TRADE UPDATED`,
+      `${input.symbol} (${sideDisplay}, ${input.timeframe}) levels were updated in VIP.`,
+      'Exact trade levels are for VIP members.',
+      cleanTradesUrl ? `View VIP Access: ${cleanTradesUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return { skip: false, plainText: plain, htmlText: html };
+  }
+
+  if (eventKind === 'OUTCOME_UPDATE' && status === 'ACTIVE') {
+    const html = [
+      `🔒 <b>FBM FOREX — VIP TRADE REOPENED</b>`,
+      `<b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(
+        sideDisplay
+      )}, ${escapeTelegramHtml(input.timeframe)}) is active again in VIP.`,
+      cleanTradesUrl
+        ? `👉 <a href="${escapeTelegramHtml(cleanTradesUrl)}">View VIP Access</a>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const plain = [
+      `FBM FOREX — VIP TRADE REOPENED`,
+      `${input.symbol} (${sideDisplay}, ${input.timeframe}) is active again in VIP.`,
+      cleanTradesUrl ? `View VIP Access: ${cleanTradesUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return { skip: false, plainText: plain, htmlText: html };
+  }
+
+  if (
+    eventKind !== 'TRADE_UPDATE' &&
+    (status === 'TP1_HIT' || status === 'CLOSED_WIN' || status === 'IN_PROFIT')
+  ) {
+    const totalSettled =
+      (typeof input.partialPips === 'number' ? input.partialPips : 0) +
+      (typeof input.resultPips === 'number' ? input.resultPips : 0);
+    const hasAnySettled =
+      typeof input.partialPips === 'number' || typeof input.resultPips === 'number';
+    const pipBadge = hasAnySettled
+      ? `${totalSettled > 0 ? '+' : ''}${
+          Number.isInteger(totalSettled)
+            ? totalSettled.toFixed(0)
+            : totalSettled.toFixed(1)
+        } pips`
+      : '';
+    const statusLabel =
+      status === 'TP1_HIT'
+        ? 'TP1 HIT'
+        : status === 'CLOSED_WIN'
+        ? input.outcomeHint === 'TP2_HIT'
+          ? 'TP2 HIT'
+          : input.outcomeHint === 'BREAKEVEN'
+          ? 'CLOSED AT BREAKEVEN'
+          : input.outcomeHint === 'MANUAL_CLOSE'
+          ? 'TRADE CLOSED'
+          : 'CLOSED IN PROFIT'
+        : 'RUNNING IN PROFIT';
+
+    const html = [
+      `🔒 <b>FBM FOREX VIP UPDATE — ${escapeTelegramHtml(
+        input.symbol
+      )} (${escapeTelegramHtml(input.timeframe)})</b>`,
+      `• <b>Setup:</b> ${escapeTelegramHtml(sideDisplay)}\n• <b>Status:</b> ${escapeTelegramHtml(
+        statusLabel
+      )}${pipBadge ? ` (<b>${escapeTelegramHtml(pipBadge)}</b>)` : ''}`,
+      '<i>Full trade details and updates are shared in VIP.</i>',
+      cleanTradesUrl
+        ? `👉 <a href="${escapeTelegramHtml(cleanTradesUrl)}">Unlock VIP Access</a>`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const plain = [
+      `FBM FOREX VIP UPDATE — ${input.symbol} (${input.timeframe})`,
+      `Setup: ${sideDisplay}\nStatus: ${statusLabel}${pipBadge ? ` (${pipBadge})` : ''}`,
+      'Full trade details and updates are shared in VIP.',
+      cleanTradesUrl ? `Unlock VIP Access: ${cleanTradesUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    return { skip: false, plainText: plain, htmlText: html };
+  }
+
+  const html = [
+    `🔒 <b>NEW VIP SIGNAL — ${escapeTelegramHtml(input.symbol)}</b>`,
+    `• <b>Setup:</b> ${escapeTelegramHtml(sideDisplay)} (${escapeTelegramHtml(
+      input.timeframe
+    )})\n• <b>Levels:</b> Entry, Stop Loss &amp; TP targets are for VIP members.`,
+    cleanTradesUrl
+      ? `👉 <a href="${escapeTelegramHtml(cleanTradesUrl)}">View &amp; Request VIP Access</a>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const plain = [
+    `NEW VIP SIGNAL — ${input.symbol}`,
+    `Setup: ${sideDisplay} (${input.timeframe})\nLevels: Entry, Stop Loss & TP targets are for VIP members.`,
+    cleanTradesUrl ? `View & Request VIP Access: ${cleanTradesUrl}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return { skip: false, plainText: plain, htmlText: html };
 }
 
 export interface RecapAlertInput {

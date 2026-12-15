@@ -266,7 +266,11 @@ function eventDocumentFields(
 }
 
 class FirestoreMacroDeliveryStore implements MacroDeliveryStore {
-  constructor(private readonly firestore: Firestore) {}
+  private readonly firestore: Firestore;
+
+  constructor(firestore: Firestore) {
+    this.firestore = firestore;
+  }
 
   private ref(deliveryId: string) {
     return this.firestore.collection(DELIVERIES_COLLECTION).doc(deliveryId);

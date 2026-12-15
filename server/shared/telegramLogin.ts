@@ -4,8 +4,10 @@ import type { TelegramLinkedAccount } from '../../src/types/trading.js';
 const TELEGRAM_LOGIN_MAX_AGE_SECONDS = 10 * 60;
 
 export class TelegramLoginVerificationError extends Error {
-  constructor(message: string, public readonly statusCode: number) {
+  readonly statusCode: number;
+  constructor(message: string, statusCode: number) {
     super(message);
+    this.statusCode = statusCode;
     this.name = 'TelegramLoginVerificationError';
   }
 }

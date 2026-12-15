@@ -378,7 +378,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       : 'is lifetime'}
                     .
                   </p>
-                  {vipInviteLink && (
+                  {vipInviteLink ? (
                     <a
                       href={vipInviteLink}
                       target="_blank"
@@ -389,6 +389,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       Join VIP Telegram Channel
                       <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </a>
+                  ) : (
+                    <p className="text-[11px] leading-relaxed text-[#8B97A8]">
+                      VIP setups are unlocked on your account. To receive your private VIP Telegram channel invite, connect your Telegram account above so our bot can issue and send your link.
+                    </p>
                   )}
                 </div>
               )}
@@ -563,6 +567,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? 'Register with Google in one click to save trades in your personal journal, join timed Live Q&A sessions, and connect Telegram before requesting VIP access.'
                 : 'Sign in with Google to access your trading journal, VIP membership status, and Live Q&A chat history.'}
             </p>
+
+            {typeof navigator !== 'undefined' &&
+              /telegram/i.test(navigator.userAgent || '') && (
+                <div className="p-3 bg-[#3B82F6]/10 border border-[#3B82F6]/30 rounded-md text-[11px] text-[#93C5FD] leading-relaxed">
+                  <strong>Viewing inside Telegram:</strong> Google blocks sign-in
+                  inside Telegram&apos;s embedded browser. Tap the menu in the
+                  top corner (⋮ or ↗) and choose <strong>Open in Chrome</strong>{' '}
+                  or <strong>Open in Safari</strong>.
+                </div>
+              )}
 
             {authError && (
               <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-md text-xs text-[#EF4444]">

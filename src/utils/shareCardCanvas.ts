@@ -1,4 +1,6 @@
 import { SharedTrade, TradeStatus } from '../types/trading';
+import { getSymbolPipSpec, type LiveTradeMetrics } from './forexMath';
+import { getDisplayTradeStatus, isTradeRunningInProfit } from './tradeStatus';
 
 export interface ShareRecapCardData {
   periodLabel: string;
@@ -16,6 +18,15 @@ export interface ShareRecapCardData {
 export interface GeneratedCardAsset {
   dataUrl: string;
   blob: Blob;
+}
+
+export interface ResolvedShareCardTradeMetrics {
+  headlineText: string | null;
+  headlineColor: string;
+  statusLabel: string;
+  statusColor: string;
+  footerRightText: string;
+  isLiveQuoteActive: boolean;
 }
 
 const STATUS_DISPLAY: Record<TradeStatus, { label: string; color: string }> = {
@@ -61,14 +72,153 @@ function fitText(
   return `${trimmed}…`;
 }
 
-function formatPips(val: number): string {
+function formatPips(
+  val: number,
+  unitSuffix: 'pips' | 'pts' = 'pips',
+  forceDecimal = false
+): string {
   const safeVal = Number.isFinite(val) ? val : 0;
-  const rounded = Number.isInteger(safeVal) ? safeVal.toFixed(0) : safeVal.toFixed(1);
-  return `${safeVal > 0 ? '+' : ''}${rounded} pips`;
+  const rounded =
+    !forceDecimal && Number.isInteger(safeVal)
+      ? safeVal.toFixed(0)
+      : safeVal.toFixed(1);
+  return `${safeVal > 0 ? '+' : ''}${rounded} ${unitSuffix}`;
+}
+
+export function resolveShareCardTradeMetrics(
+  trade: Pick<
+    SharedTrade,
+    | 'symbol'
+    | 'status'
+    | 'orderType'
+    | 'isVip'
+    | 'isUnlocked'
+    | 'resultPips'
+    | 'partialPips'
+  >,
+  liveMetrics?: LiveTradeMetrics | null
+): ResolvedShareCardTradeMetrics {
+  const isLockedVip = Boolean(trade.isVip && !trade.isUnlocked);
+  if (isLockedVip) {
+    return {
+      headlineText: null,
+      headlineColor: '#FBBF24',
+      statusLabel: 'VIP SIGNAL',
+      statusColor: '#FBBF24',
+      footerRightText: 'VIP Exclusive Setup',
+      isLiveQuoteActive: false,
+    };
+  }
+
+  const spec = getSymbolPipSpec(trade.symbol);
+  const unitSuffix = liveMetrics?.unitSuffix ?? spec.unitSuffix;
+  const isClosed =
+    trade.status === 'CLOSED_WIN' || trade.status === 'CLOSED_LOSS';
+
+  if (isClosed) {
+    const statusMeta = STATUS_DISPLAY[trade.status];
+    const totalPips = (Number(trade.partialPips) || 0) + (Number(trade.resultPips) || 0);
+    const hasSettledPips =
+      typeof trade.resultPips === 'number' || typeof trade.partialPips === 'number';
+    return {
+      headlineText: hasSettledPips ? formatPips(totalPips, unitSuffix) : null,
+      headlineColor:
+        totalPips > 0 ? '#34D399' : totalPips < 0 ? '#F87171' : '#E2E8F0',
+      statusLabel: statusMeta.label,
+      statusColor: statusMeta.color,
+      footerRightText: `Status: ${statusMeta.label}`,
+      isLiveQuoteActive: false,
+    };
+  }
+
+  if (liveMetrics) {
+    if (liveMetrics.isLimitPending) {
+      return {
+        headlineText: `${liveMetrics.distanceToEntryPips.toFixed(1)} ${unitSuffix}`,
+        headlineColor: '#F59E0B',
+        statusLabel: 'PENDING LIMIT',
+        statusColor: '#F59E0B',
+        footerRightText: `Live ${liveMetrics.formattedPrice} · Pending Limit`,
+        isLiveQuoteActive: true,
+      };
+    }
+
+    const floating = Number.isFinite(liveMetrics.floatingPips)
+      ? liveMetrics.floatingPips
+      : 0;
+    const floatingHeadline = formatPips(floating, unitSuffix, true);
+    const floatingColor =
+      floating > 0 ? '#34D399' : floating < 0 ? '#F87171' : '#E2E8F0';
+
+    if (trade.status === 'TP1_HIT') {
+      const partialNote =
+        typeof trade.partialPips === 'number' &&
+        Number.isFinite(trade.partialPips) &&
+        trade.partialPips !== 0
+          ? `TP1 ${trade.partialPips > 0 ? '+' : ''}${trade.partialPips.toFixed(1)} · RUNNING`
+          : 'TP1 HIT · RUNNING';
+      return {
+        headlineText: floatingHeadline,
+        headlineColor: floatingColor,
+        statusLabel: partialNote,
+        statusColor: '#FBBF24',
+        footerRightText: `Live ${liveMetrics.formattedPrice} · TP1 Hit`,
+        isLiveQuoteActive: true,
+      };
+    }
+
+    const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
+    const statusLabel =
+      effectiveStatus === 'IN_PROFIT' || floating > 0
+        ? 'IN PROFIT'
+        : floating < 0
+        ? 'ACTIVE · DRAWDOWN'
+        : 'ACTIVE SIGNAL';
+    const statusColor =
+      effectiveStatus === 'IN_PROFIT' || floating > 0
+        ? '#34D399'
+        : floating < 0
+        ? '#F87171'
+        : '#60A5FA';
+
+    return {
+      headlineText: floatingHeadline,
+      headlineColor: floatingColor,
+      statusLabel,
+      statusColor,
+      footerRightText: `Live ${liveMetrics.formattedPrice} · Live Activity`,
+      isLiveQuoteActive: true,
+    };
+  }
+
+  // Fallback when live quote is unavailable for an open trade
+  const effectiveStatus = getDisplayTradeStatus(trade, null);
+  const statusMeta = STATUS_DISPLAY[effectiveStatus] ?? {
+    label: effectiveStatus,
+    color: '#60A5FA',
+  };
+  const totalPips = (Number(trade.partialPips) || 0) + (Number(trade.resultPips) || 0);
+  const canShowRecordedOpenPips =
+    (typeof trade.resultPips === 'number' || typeof trade.partialPips === 'number') &&
+    (effectiveStatus === 'TP1_HIT' || isTradeRunningInProfit(trade, null));
+
+  return {
+    headlineText: canShowRecordedOpenPips ? formatPips(totalPips, unitSuffix) : null,
+    headlineColor:
+      totalPips > 0 ? '#34D399' : totalPips < 0 ? '#F87171' : '#E2E8F0',
+    statusLabel: statusMeta.label,
+    statusColor: statusMeta.color,
+    footerRightText:
+      effectiveStatus === 'TP1_HIT' || effectiveStatus === 'IN_PROFIT'
+        ? `Status: ${statusMeta.label}`
+        : 'Live Execution Setup',
+    isLiveQuoteActive: false,
+  };
 }
 
 export async function renderShareCardPng(input: {
   trade?: SharedTrade | null;
+  liveMetrics?: LiveTradeMetrics | null;
   recapData?: ShareRecapCardData | null;
 }): Promise<GeneratedCardAsset> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
@@ -141,10 +291,10 @@ export async function renderShareCardPng(input: {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  const { trade, recapData } = input;
+  const { trade, liveMetrics, recapData } = input;
 
   if (trade) {
-    // Hero Row: Big Pair + BUY/SELL Pill on Left, Status + Pips on Right
+    // Hero Row: Big Pair + BUY/SELL Pill on Left, Live Pips + Status on Right
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#FFFFFF';
@@ -188,30 +338,23 @@ export async function renderShareCardPng(input: {
       138
     );
 
-    // Hero Right: Pips + Status
-    const statusMeta = STATUS_DISPLAY[trade.status] ?? {
-      label: trade.status,
-      color: '#60A5FA',
-    };
-    const totalPips = (Number(trade.partialPips) || 0) + (Number(trade.resultPips) || 0);
-    const hasSettledPips =
-      typeof trade.resultPips === 'number' || typeof trade.partialPips === 'number';
+    // Hero Right: Actual Live Pips (or Settled Pips) + Status
+    const resolved = resolveShareCardTradeMetrics(trade, liveMetrics);
 
     ctx.textAlign = 'right';
     ctx.textBaseline = 'alphabetic';
-    if (hasSettledPips) {
-      ctx.fillStyle =
-        totalPips > 0 ? '#34D399' : totalPips < 0 ? '#F87171' : '#E2E8F0';
+    if (resolved.headlineText) {
+      ctx.fillStyle = resolved.headlineColor;
       ctx.font = `700 26px ${monoFont}`;
-      ctx.fillText(formatPips(totalPips), logicalW - 32, 114);
+      ctx.fillText(fitText(ctx, resolved.headlineText, 210), logicalW - 32, 114);
 
-      ctx.fillStyle = statusMeta.color;
+      ctx.fillStyle = resolved.statusColor;
       ctx.font = `700 12px ${monoFont}`;
-      ctx.fillText(statusMeta.label, logicalW - 32, 138);
+      ctx.fillText(fitText(ctx, resolved.statusLabel, 210), logicalW - 32, 138);
     } else {
-      ctx.fillStyle = statusMeta.color;
+      ctx.fillStyle = resolved.statusColor;
       ctx.font = `700 20px ${monoFont}`;
-      ctx.fillText(statusMeta.label, logicalW - 32, 112);
+      ctx.fillText(fitText(ctx, resolved.statusLabel, 210), logicalW - 32, 112);
 
       ctx.fillStyle = '#94A3B8';
       ctx.font = `500 13px ${monoFont}`;
@@ -230,12 +373,29 @@ export async function renderShareCardPng(input: {
     ctx.strokeStyle = '#1E293B';
     ctx.stroke();
 
+    const isLockedVip = Boolean(trade.isVip && !trade.isUnlocked);
     const levels = [
-      { label: 'ENTRY', value: trade.entryPrice || '—', color: '#FFFFFF' },
-      { label: 'STOP LOSS', value: trade.stopLoss || '—', color: '#F87171' },
-      { label: 'TP1', value: trade.tp1 || '—', color: '#34D399' },
+      {
+        label: trade.orderType === 'LIMIT' ? 'LIMIT ENTRY' : 'ENTRY',
+        value: isLockedVip ? 'VIP' : trade.entryPrice || '—',
+        color: isLockedVip ? '#FBBF24' : '#FFFFFF',
+      },
+      {
+        label: 'STOP LOSS',
+        value: isLockedVip ? 'VIP' : trade.stopLoss || '—',
+        color: isLockedVip ? '#FBBF24' : '#F87171',
+      },
+      {
+        label: 'TP1',
+        value: isLockedVip ? 'VIP' : trade.tp1 || '—',
+        color: isLockedVip ? '#FBBF24' : '#34D399',
+      },
       trade.tp2
-        ? { label: 'TP2', value: trade.tp2, color: '#34D399' }
+        ? {
+            label: 'TP2',
+            value: isLockedVip ? 'VIP' : trade.tp2,
+            color: isLockedVip ? '#FBBF24' : '#34D399',
+          }
         : { label: 'RISK', value: trade.riskPct || '1.0%', color: '#E2E8F0' },
     ];
 
@@ -261,7 +421,7 @@ export async function renderShareCardPng(input: {
       ctx.fillText(fitText(ctx, lv.value, colW - 14), centerX, boxY + 68);
     });
 
-    // Clean single metadata line below grid
+    // Clean single metadata + live market activity row below grid
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#94A3B8';
@@ -273,12 +433,19 @@ export async function renderShareCardPng(input: {
     );
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#CBD5E1';
-    ctx.fillText(
-      hasSettledPips ? `Status: ${statusMeta.label}` : 'Live Execution Setup',
-      logicalW - 32,
-      288
-    );
+    ctx.font = `${resolved.isLiveQuoteActive ? '600' : '500'} 12px ${monoFont}`;
+    ctx.fillStyle = resolved.isLiveQuoteActive ? '#E2E8F0' : '#CBD5E1';
+    const rightMeta = fitText(ctx, resolved.footerRightText, 310);
+    ctx.fillText(rightMeta, logicalW - 32, 288);
+
+    if (resolved.isLiveQuoteActive) {
+      const textWidth = ctx.measureText(rightMeta).width;
+      const dotX = logicalW - 32 - textWidth - 10;
+      ctx.beginPath();
+      ctx.arc(dotX, 288, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = resolved.headlineColor;
+      ctx.fill();
+    }
   } else if (recapData) {
     const safeTotal = Number.isFinite(recapData.totalClosed)
       ? recapData.totalClosed

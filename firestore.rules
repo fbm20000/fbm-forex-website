@@ -148,8 +148,8 @@ service cloud.firestore {
         && (!('isVip' in data) || data.isVip is bool)
         && data.likesCount is number && data.likesCount >= 0
         && data.copiedCount is number && data.copiedCount >= 0
-        && (!('resultPips' in data) || (data.resultPips is number && data.resultPips >= -10000 && data.resultPips <= 10000))
-        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -10000 && data.partialPips <= 10000))
+        && (!('resultPips' in data) || (data.resultPips is number && data.resultPips >= -100000 && data.resultPips <= 100000))
+        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -100000 && data.partialPips <= 100000))
         && (!('timelineCount' in data) || (data.timelineCount is number && data.timelineCount >= 0 && data.timelineCount <= 500))
         && (!('autoTriggerAlerts' in data) || data.autoTriggerAlerts is bool)
         && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
@@ -181,8 +181,8 @@ service cloud.firestore {
         && data.kind in ['PUBLISHED', 'RUNNING', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS', 'LEVELS_EDITED', 'REOPENED']
         && data.status in ['ACTIVE', 'IN_PROFIT', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS']
         && data.note is string && data.note.size() >= 1 && data.note.size() <= 1000
-        && (!('pips' in data) || (data.pips is number && data.pips >= -10000 && data.pips <= 10000))
-        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -10000 && data.partialPips <= 10000))
+        && (!('pips' in data) || (data.pips is number && data.pips >= -100000 && data.pips <= 100000))
+        && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -100000 && data.partialPips <= 100000))
         && (!('movedToBreakeven' in data) || data.movedToBreakeven is bool)
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
         && data.createdAt is timestamp;

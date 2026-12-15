@@ -49,3 +49,22 @@ test('rejects invalid counts and failed Identity Platform requests', async () =>
     /HTTP 403/
   );
 });
+
+test('passes x-goog-user-project header when quotaProjectId is specified', async () => {
+  let capturedHeaders: Headers | undefined;
+  const count = await countFirebaseAuthenticationUsers(
+    'fbm-forex',
+    'adc-token',
+    async (_input, init) => {
+      capturedHeaders = new Headers(init?.headers);
+      return new Response(JSON.stringify({ recordsCount: 7 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+    { quotaProjectId: 'fbm-forex' }
+  );
+
+  assert.equal(count, 7);
+  assert.equal(capturedHeaders?.get('x-goog-user-project'), 'fbm-forex');
+});

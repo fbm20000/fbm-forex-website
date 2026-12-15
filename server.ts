@@ -25,12 +25,19 @@ import {
 } from './server/shared/telegram.ts';
 import { handleMacroAlertRequest } from './server/shared/macroAlertScheduler.ts';
 import { getRegisteredUserCount } from './server/shared/registeredUsers.ts';
+import { getFirebaseAdminFirestore } from './server/shared/firebaseAdmin.ts';
+import {
+  getWebPushPublicConfig,
+  handleWebPushSubscription,
+} from './server/shared/webPush.ts';
 
 dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
-const OWNER_EMAIL = 'ma12mobright@gmail.com';
+const OWNER_EMAIL = (
+  process.env.OWNER_EMAIL?.trim() || 'ma12mobright@gmail.com'
+).toLowerCase();
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 
@@ -349,9 +356,14 @@ async function startServer(): Promise<void> {
 
   app.get('/api/media-config-status', (_req, res) => {
     res.set('Cache-Control', 'no-store, max-age=0');
+    const webPushConfig = getWebPushPublicConfig();
     res.json({
       serverNowMs: Date.now(),
       cloudinaryConfigured: Boolean(getCloudinaryCredentials()),
+      webPushConfigured: webPushConfig.configured,
+      ...(webPushConfig.publicKey
+        ? { webPushPublicKey: webPushConfig.publicKey }
+        : {}),
     });
   });
 
@@ -802,25 +814,48 @@ async function startServer(): Promise<void> {
     res.status(result.status).json(result.body);
   });
 
-  app.all('/api/telegram-auth', async (req, res) => {
+  const toFetchRequest = (req: Request): globalThis.Request => {
     const headers = new Headers();
     for (const [name, value] of Object.entries(req.headers)) {
       if (typeof value === 'string') headers.set(name, value);
     }
-    const requestUrl = new URL(req.originalUrl, `${req.protocol}://${req.get('host')}`);
-    const request = new Request(requestUrl, {
+    const requestUrl = new URL(
+      req.originalUrl,
+      `${req.protocol}://${req.get('host') || 'localhost'}`
+    );
+    return new Request(requestUrl, {
       method: req.method,
       headers,
       ...(req.method === 'GET' || req.method === 'HEAD'
         ? {}
         : { body: JSON.stringify(req.body ?? {}) }),
     });
-    const response = await handleTelegramAuth(request);
+  };
+
+  app.all('/api/telegram-auth', async (req, res) => {
+    const response = await handleTelegramAuth(toFetchRequest(req));
     response.headers.forEach((value, name) => res.setHeader(name, value));
     res.status(response.status).send(await response.text());
   });
 
-  app.get('/api/telegram-reactions', async (req, res) => {
+  app.all('/api/telegram-reactions', async (req, res) => {
+    if (req.query.handler === 'telegram-auth') {
+      const response = await handleTelegramAuth(toFetchRequest(req));
+      response.headers.forEach((value, name) => res.setHeader(name, value));
+      res.status(response.status).send(await response.text());
+      return;
+    }
+    if (req.query.handler === 'web-push') {
+      const response = await handleWebPushSubscription(toFetchRequest(req));
+      response.headers.forEach((value, name) => res.setHeader(name, value));
+      res.status(response.status).send(await response.text());
+      return;
+    }
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      res.status(405).json({ error: 'Method Not Allowed' });
+      return;
+    }
     const forceRequested = req.query.refresh === '1';
     let isOwner = false;
     if (forceRequested && req.headers.authorization?.startsWith('Bearer ')) {
@@ -862,7 +897,27 @@ async function startServer(): Promise<void> {
     }
     const forceRefresh = req.query.refresh === '1';
     const payload = await getOwnerAlertConfigStatus(forceRefresh);
-    res.json(payload);
+    let firestoreAdminConnected = false;
+    let firestoreAdminError: string | null = null;
+    try {
+      await getFirebaseAdminFirestore()
+        .collection('liveChatSessions')
+        .limit(1)
+        .get();
+      firestoreAdminConnected = true;
+    } catch (err) {
+      firestoreAdminConnected = false;
+      firestoreAdminError =
+        err instanceof Error && err.message.startsWith('SERVER_MISCONFIGURED:')
+          ? err.message
+          : 'Firebase Admin Firestore health check failed.';
+    }
+    res.json({
+      ...payload,
+      firestoreAdminConnected,
+      firestoreAdminError,
+      webPushConfigured: getWebPushPublicConfig().configured,
+    });
   });
 
   app.post('/api/alert-config-status', requireOwnerAuth, async (req, res) => {

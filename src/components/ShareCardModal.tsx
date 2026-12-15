@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, Image as ImageIcon, X } from 'lucide-react';
 import { SharedTrade } from '../types/trading';
+import { type LiveTradeMetrics } from '../utils/forexMath';
 import {
   renderShareCardPng,
   ShareRecapCardData,
@@ -11,6 +12,7 @@ interface ShareCardModalProps {
   isOpen: boolean;
   onClose: () => void;
   trade?: SharedTrade | null;
+  liveMetrics?: LiveTradeMetrics | null;
   recapData?: ShareRecapCardData | null;
 }
 
@@ -18,6 +20,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   isOpen,
   onClose,
   trade,
+  liveMetrics,
   recapData,
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -26,8 +29,8 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const latestInputRef = useRef({ trade, recapData });
-  latestInputRef.current = { trade, recapData };
+  const latestInputRef = useRef({ trade, liveMetrics, recapData });
+  latestInputRef.current = { trade, liveMetrics, recapData };
 
   // Serialize primitive fields so parent 1-second timer re-renders never cause modal flicker
   const renderKey = useMemo(() => {
@@ -50,6 +53,12 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
         trade.partialPips ?? '',
         trade.resultPips ?? '',
         trade.isVip ? '1' : '0',
+        trade.isUnlocked ? '1' : '0',
+        liveMetrics ? liveMetrics.formattedPrice : '',
+        liveMetrics ? liveMetrics.floatingPips.toFixed(1) : '',
+        liveMetrics ? (liveMetrics.isLimitPending ? '1' : '0') : '',
+        liveMetrics ? liveMetrics.distanceToEntryPips.toFixed(1) : '',
+        liveMetrics ? liveMetrics.unitSuffix : '',
       ].join('|');
     }
     if (recapData) {
@@ -72,7 +81,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
       ].join('|');
     }
     return '';
-  }, [isOpen, trade, recapData]);
+  }, [isOpen, trade, liveMetrics, recapData]);
 
   useEffect(() => {
     if (!renderKey) {
@@ -89,10 +98,17 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
     setCopied(false);
     setError(null);
 
-    const { trade: currentTrade, recapData: currentRecap } =
-      latestInputRef.current;
+    const {
+      trade: currentTrade,
+      liveMetrics: currentLiveMetrics,
+      recapData: currentRecap,
+    } = latestInputRef.current;
 
-    renderShareCardPng({ trade: currentTrade, recapData: currentRecap })
+    renderShareCardPng({
+      trade: currentTrade,
+      liveMetrics: currentLiveMetrics,
+      recapData: currentRecap,
+    })
       .then((asset) => {
         if (!cancelled) {
           setPreviewUrl(asset.dataUrl);

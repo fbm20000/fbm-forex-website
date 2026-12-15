@@ -53,6 +53,7 @@ import {
   buildVipApprovalDispatchPayload,
   buildVipApprovalDocumentUpdate,
 } from './utils/vipMembershipApproval';
+import type { TradeAlertOutcomeHint } from './utils/telegramPreview';
 
 const ShareTradeModal = lazy(() =>
   import('./components/ShareTradeModal').then((m) => ({
@@ -761,23 +762,6 @@ export default function App() {
       const profilePath = `userProfiles/${user.uid}`;
       try {
         const snap = await getDoc(doc(db, 'userProfiles', user.uid));
-        try {
-          const preferencesSnap = await getDoc(
-            doc(db, 'userProfiles', user.uid, 'alertPreferences', 'settings')
-          );
-          setAlertPreferences(
-            preferencesSnap.exists()
-              ? parseAlertPreferences(preferencesSnap.data())
-              : DEFAULT_ALERT_PREFERENCES
-          );
-          setAlertPreferencesLoadError(null);
-        } catch (err) {
-          console.error('Unable to load saved alert preferences:', err);
-          setAlertPreferences(DEFAULT_ALERT_PREFERENCES);
-          setAlertPreferencesLoadError(
-            'Saved alert preferences could not be loaded. Publish the updated Firestore rules to enable account sync.'
-          );
-        }
         if (snap.exists()) {
           const data = snap.data();
           setProfile({
@@ -788,7 +772,23 @@ export default function App() {
             createdAt: toMillis(data.createdAt),
             updatedAt: toMillis(data.updatedAt),
           });
+          try {
+            const preferencesSnap = await getDoc(
+              doc(db, 'userProfiles', user.uid, 'alertPreferences', 'settings')
+            );
+            setAlertPreferences(
+              preferencesSnap.exists()
+                ? parseAlertPreferences(preferencesSnap.data())
+                : DEFAULT_ALERT_PREFERENCES
+            );
+            setAlertPreferencesLoadError(null);
+          } catch {
+            setAlertPreferences(DEFAULT_ALERT_PREFERENCES);
+            setAlertPreferencesLoadError(null);
+          }
         } else {
+          setAlertPreferences(DEFAULT_ALERT_PREFERENCES);
+          setAlertPreferencesLoadError(null);
           const baseName = (
             user.displayName ||
             user.email?.split('@')[0] ||
@@ -2698,13 +2698,22 @@ export default function App() {
         err && typeof err === 'object' && 'code' in err
           ? String((err as { code?: unknown }).code)
           : '';
+      const isTelegram =
+        typeof navigator !== 'undefined' &&
+        /telegram/i.test(navigator.userAgent || '');
       if (code === 'auth/unauthorized-domain') {
         setAuthError(
           `This domain (${window.location.hostname}) is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.`
         );
       } else if (code === 'auth/popup-blocked') {
         setAuthError(
-          'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
+          isTelegram
+            ? 'Telegram blocked the sign-in window. Tap the top menu (⋮ or ↗) and select "Open in Safari" or "Open in Chrome".'
+            : 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.'
+        );
+      } else if (code === 'auth/popup-closed-by-user' && isTelegram) {
+        setAuthError(
+          'Google blocks sign-in inside Telegram\'s in-app browser. Tap the top menu (⋮ or ↗) and choose "Open in Safari" or "Open in Chrome".'
         );
       } else {
         setAuthError(
@@ -3187,6 +3196,7 @@ export default function App() {
         floatingPips?: number;
         nearTpRemainingPips?: number;
         editExistingMessage?: boolean;
+        outcomeHint?: TradeAlertOutcomeHint;
       }
     ) => {
       const effectiveTarget: TelegramTargetChannel =
@@ -3225,6 +3235,7 @@ export default function App() {
           ...(extra?.nearTpRemainingPips !== undefined
             ? { nearTpRemainingPips: extra.nearTpRemainingPips }
             : {}),
+          ...(extra?.outcomeHint ? { outcomeHint: extra.outcomeHint } : {}),
           ...(extra?.editExistingMessage && trade.telegramMessageRefs?.length
             ? {
                 editExistingMessage: true,
@@ -3261,6 +3272,7 @@ export default function App() {
         floatingPips?: number;
         nearTpRemainingPips?: number;
         editExistingMessage?: boolean;
+        outcomeHint?: TradeAlertOutcomeHint;
       }
     ): Promise<string | null> => {
       const res = await dispatchTradeAlertResult(
@@ -4519,6 +4531,10 @@ export default function App() {
       partialPips?: number;
       orderType?: OrderType;
       preserveTriggerLocks?: boolean;
+      outcomeHint?: TradeAlertOutcomeHint;
+      dispatchEventKind?: 'NEAR_TP1' | 'NEAR_TP2';
+      floatingPips?: number;
+      nearTpRemainingPips?: number;
     }
   ): Promise<{
     dbUpdated: boolean;
@@ -4545,8 +4561,13 @@ export default function App() {
     const cleanOutcomeImg = hasOutcomeImgOption
       ? options?.outcomeImageUrl?.trim().slice(0, 500) || ''
       : (trade.outcomeImageUrl ?? '');
+    const sanitizePips = (val: number | undefined): number | undefined => {
+      if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+      return Math.max(-100000, Math.min(100000, Number(val.toFixed(1))));
+    };
+    const safeResultPips = sanitizePips(resultPips);
     const nextPartialPips =
-      status === 'ACTIVE' ? undefined : options?.partialPips;
+      status === 'ACTIVE' ? undefined : sanitizePips(options?.partialPips);
 
     const timelineKind: TradeTimelineKind =
       isLimitFillTransition
@@ -4563,28 +4584,28 @@ export default function App() {
 
     const fallbackTimelineNote =
       isLimitFillTransition
-        ? 'Limit entry zone reached. Position is now active.'
+        ? 'Limit entry filled. Trade is now active.'
         : status === 'IN_PROFIT'
         ? shouldMoveSl
-          ? 'Position running in profit. Stop Loss moved to breakeven.'
-          : 'Position updated: running in profit.'
+          ? 'Trade running in profit. Stop Loss moved to breakeven.'
+          : 'Trade running in profit.'
         : status === 'TP1_HIT'
-        ? 'TP1 target hit and partial secured.'
+        ? 'TP1 hit.'
         : status === 'CLOSED_WIN'
         ? 'Trade closed in profit.'
         : status === 'CLOSED_LOSS'
         ? 'Stop loss hit — trade closed.'
-        : 'Trade setup reopened as active.';
+        : 'Trade reopened as active.';
     const timelineNote = (cleanNote || fallbackTimelineNote).slice(0, 1000);
     const timelineEventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
-    const nextTimelineCount = (trade.timelineCount ?? 0) + 1;
+    const nextTimelineCount = Math.min(500, Math.max(1, (trade.timelineCount ?? 0) + 1));
 
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'sharedTrades', trade.id), {
         status,
         ...(options?.orderType ? { orderType: options.orderType } : {}),
-        resultPips: resultPips !== undefined ? resultPips : deleteField(),
+        resultPips: safeResultPips !== undefined ? safeResultPips : deleteField(),
         partialPips: nextPartialPips !== undefined ? nextPartialPips : deleteField(),
         timelineCount: nextTimelineCount,
         ...(shouldMoveSl && !trade.isVip ? { stopLoss: nextStopLoss } : {}),
@@ -4627,7 +4648,7 @@ export default function App() {
           kind: timelineKind,
           status,
           note: timelineNote,
-          ...(resultPips !== undefined ? { pips: resultPips } : {}),
+          ...(safeResultPips !== undefined ? { pips: safeResultPips } : {}),
           ...(nextPartialPips !== undefined
             ? { partialPips: nextPartialPips }
             : {}),
@@ -4660,7 +4681,7 @@ export default function App() {
             kind: timelineKind,
             status,
             note: timelineNote,
-            ...(resultPips !== undefined ? { pips: resultPips } : {}),
+            ...(safeResultPips !== undefined ? { pips: safeResultPips } : {}),
             ...(nextPartialPips !== undefined
               ? { partialPips: nextPartialPips }
               : {}),
@@ -4687,6 +4708,27 @@ export default function App() {
       );
 
       if (notifyTelegram) {
+        const entryNumCheck = parseFloat(trade.entryPrice.replace(/,/g, ''));
+        const slNumCheck = parseFloat(nextStopLoss.replace(/,/g, ''));
+        const isAlreadyAtBe =
+          Number.isFinite(entryNumCheck) &&
+          Number.isFinite(slNumCheck) &&
+          Math.abs(entryNumCheck - slNumCheck) <=
+            Math.max(1e-6, Math.abs(entryNumCheck) * 1e-5);
+        const dispatchExtra =
+          options?.outcomeHint ||
+          options?.floatingPips !== undefined ||
+          options?.nearTpRemainingPips !== undefined
+            ? {
+                ...(options?.outcomeHint ? { outcomeHint: options.outcomeHint } : {}),
+                ...(options?.floatingPips !== undefined
+                  ? { floatingPips: options.floatingPips }
+                  : {}),
+                ...(options?.nearTpRemainingPips !== undefined
+                  ? { nearTpRemainingPips: options.nearTpRemainingPips }
+                  : {}),
+              }
+            : undefined;
         const dispatchRes = await dispatchTradeAlertResult(
           {
             ...trade,
@@ -4695,14 +4737,16 @@ export default function App() {
             stopLoss: nextStopLoss,
             notes: nextNotes,
             outcomeImageUrl: cleanOutcomeImg || undefined,
-            resultPips,
+            resultPips: safeResultPips,
             partialPips: nextPartialPips,
           },
-          isLimitFillTransition ? 'LIMIT_FILLED' : 'OUTCOME_UPDATE',
+          options?.dispatchEventKind ??
+            (isLimitFillTransition ? 'LIMIT_FILLED' : 'OUTCOME_UPDATE'),
           true,
           Boolean(options?.includeLinks),
-          shouldMoveSl,
-          trade.telegramTarget ?? 'AUTO'
+          shouldMoveSl || (Boolean(options?.dispatchEventKind) && isAlreadyAtBe),
+          trade.telegramTarget ?? 'AUTO',
+          dispatchExtra
         );
         const sent = Boolean(
           dispatchRes &&
@@ -4961,9 +5005,7 @@ export default function App() {
                 {
                   partialPips: securedPips,
                   moveSlToBreakeven: moveSlBe,
-                  notes: `Auto-alert: TP1 reached near ${metrics.formattedPrice} (+${securedPips} ${metrics.unitSuffix}). Partial secured${
-                    moveSlBe ? ' & Stop Loss moved to breakeven.' : '.'
-                  }`,
+                  notes: `TP1 hit near ${metrics.formattedPrice} (+${securedPips} ${metrics.unitSuffix}).`,
                 }
               );
               if (res.telegramDelivered) {
@@ -4993,7 +5035,8 @@ export default function App() {
                 true,
                 {
                   ...(alreadyBanked !== undefined ? { partialPips: alreadyBanked } : {}),
-                  notes: `Auto-alert: TP2 target reached near ${metrics.formattedPrice}. Trade closed in profit.`,
+                  outcomeHint: 'TP2_HIT',
+                  notes: `TP2 hit near ${metrics.formattedPrice}.`,
                 }
               );
               if (res.telegramDelivered) {
@@ -5028,7 +5071,8 @@ export default function App() {
                   true,
                   {
                     ...(alreadyBanked !== undefined ? { partialPips: alreadyBanked } : {}),
-                    notes: `Auto-alert: Runner stopped at breakeven near ${metrics.formattedPrice} after TP1 partial.`,
+                    outcomeHint: 'BREAKEVEN',
+                    notes: `Remaining position closed at breakeven near ${metrics.formattedPrice} after TP1.`,
                   }
                 );
                 if (res.telegramDelivered) {
@@ -5048,7 +5092,7 @@ export default function App() {
                   lossPips,
                   true,
                   {
-                    notes: `Auto-alert: Stop Loss level touched near ${metrics.formattedPrice}.`,
+                    notes: `Stop Loss hit near ${metrics.formattedPrice}.`,
                   }
                 );
                 if (res.telegramDelivered) {
@@ -5071,9 +5115,7 @@ export default function App() {
                 true,
                 {
                   moveSlToBreakeven: moveSl,
-                  notes: `Auto-alert: Trade running +${runPips} ${metrics.unitSuffix} in profit near ${metrics.formattedPrice}.${
-                    moveSl ? ' Stop Loss moved to breakeven.' : ''
-                  }`,
+                  notes: `Price reached ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
                 }
               );
               if (res.telegramDelivered) {
@@ -5094,24 +5136,27 @@ export default function App() {
                 metrics.distanceToTp1Pips !== null
                   ? Number(Math.max(0, metrics.distanceToTp1Pips).toFixed(1))
                   : undefined;
+              const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
+              const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
+              const isAtBreakeven =
+                Number.isFinite(entryNum) &&
+                Number.isFinite(slNum) &&
+                Math.abs(entryNum - slNum) <=
+                  Math.max(1e-6, Math.abs(entryNum) * 1e-5);
               if (trade.status === 'ACTIVE') {
                 await handleUpdateStatusRef.current(trade, 'IN_PROFIT', runPips, false, {
-                  notes: `Auto-alert: Price approaching TP1 (${
-                    remPips !== undefined
-                      ? `${remPips} ${metrics.unitSuffix} away`
-                      : 'close to target'
-                  }, +${runPips} ${metrics.unitSuffix} floating).`,
+                  notes: `Approaching TP1 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
                 });
               }
               const dispatchRes = await dispatchTradeAlertResultRef.current(
                 {
                   ...trade,
-                  notes: `Price is approaching TP1 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix} in profit).`,
+                  notes: `Price is near ${metrics.formattedPrice}.`,
                 },
                 'NEAR_TP1',
                 true,
                 false,
-                false,
+                isAtBreakeven,
                 trade.telegramTarget ?? 'AUTO',
                 { floatingPips: runPips, nearTpRemainingPips: remPips }
               );
@@ -5142,24 +5187,27 @@ export default function App() {
                 metrics.distanceToTp2Pips !== null
                   ? Number(Math.max(0, metrics.distanceToTp2Pips).toFixed(1))
                   : undefined;
+              const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
+              const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
+              const isAtBreakeven =
+                Number.isFinite(entryNum) &&
+                Number.isFinite(slNum) &&
+                Math.abs(entryNum - slNum) <=
+                  Math.max(1e-6, Math.abs(entryNum) * 1e-5);
               if (trade.status === 'ACTIVE') {
                 await handleUpdateStatusRef.current(trade, 'IN_PROFIT', runPips, false, {
-                  notes: `Auto-alert: Price approaching TP2 (${
-                    remPips !== undefined
-                      ? `${remPips} ${metrics.unitSuffix} away`
-                      : 'close to target'
-                  }, +${runPips} ${metrics.unitSuffix} floating).`,
+                  notes: `Approaching TP2 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
                 });
               }
               const dispatchRes = await dispatchTradeAlertResultRef.current(
                 {
                   ...trade,
-                  notes: `Price is approaching TP2 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix} in profit).`,
+                  notes: `Price is near ${metrics.formattedPrice}.`,
                 },
                 'NEAR_TP2',
                 true,
                 false,
-                false,
+                isAtBreakeven,
                 trade.telegramTarget ?? 'AUTO',
                 { floatingPips: runPips, nearTpRemainingPips: remPips }
               );
@@ -5193,7 +5241,7 @@ export default function App() {
                 {
                   orderType: 'MARKET',
                   preserveTriggerLocks: true,
-                  notes: `Limit entry zone reached near ${metrics.formattedPrice}. Position is now active.`,
+                  notes: `Limit entry filled near ${metrics.formattedPrice}.`,
                 }
               );
               if (res.telegramDelivered) {
@@ -5365,7 +5413,7 @@ export default function App() {
         ? draft.snapshotUrl!.trim()
         : getDefaultSignalImage(draft.side, draft.symbol, orderTypeVal)
     ).slice(0, 500);
-    const cleanNotes = draft.notes.slice(0, 1000);
+    const cleanNotes = (draft.notes.trim() || 'Manage Your Risk').slice(0, 1000);
 
     const draftPips = calculateTradePipsSummary(
       draft.symbol,

@@ -90,8 +90,13 @@ import {
   uploadChartImageToStorage,
 } from '../utils/forexMath';
 import {
+  getDisplayTradeStatus,
+  isTradeRunningInProfit,
+} from '../utils/tradeStatus';
+import {
   buildFormattedRecapAlert,
   buildFormattedTradeAlert,
+  type TradeAlertOutcomeHint,
 } from '../utils/telegramPreview';
 import { formatRemainingCountdown } from '../utils/time';
 import { ShareCardModal } from './ShareCardModal';
@@ -191,6 +196,10 @@ interface OwnerStudioViewProps {
       partialPips?: number;
       orderType?: OrderType;
       preserveTriggerLocks?: boolean;
+      outcomeHint?: TradeAlertOutcomeHint;
+      dispatchEventKind?: 'NEAR_TP1' | 'NEAR_TP2';
+      floatingPips?: number;
+      nearTpRemainingPips?: number;
     }
   ) => Promise<unknown>;
   onDeleteTrade: (trade: SharedTrade) => Promise<void>;
@@ -620,9 +629,25 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [recapShowPreview, setRecapShowPreview] = useState(false);
   const [recapSending, setRecapSending] = useState(false);
   const [shareCardPayload, setShareCardPayload] = useState<{
-    trade?: SharedTrade;
+    tradeId?: string;
     recapData?: ShareRecapCardData;
   } | null>(null);
+  const { shareCardTrade, shareCardLiveMetrics } = useMemo(() => {
+    if (!shareCardPayload?.tradeId) {
+      return { shareCardTrade: null, shareCardLiveMetrics: null };
+    }
+    const found =
+      liveTrades.find((t) => t.id === shareCardPayload.tradeId) ?? null;
+    if (!found) {
+      return { shareCardTrade: null, shareCardLiveMetrics: null };
+    }
+    const q =
+      liveQuotes[found.symbol.trim().toUpperCase()] ?? liveQuotes[found.symbol];
+    return {
+      shareCardTrade: found,
+      shareCardLiveMetrics: calculateLiveTradeMetrics(found, q?.price),
+    };
+  }, [shareCardPayload?.tradeId, liveTrades, liveQuotes]);
   const [vipApprovalDuration, setVipApprovalDuration] = useState<
     Record<string, number>
   >({});
@@ -672,7 +697,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const [draftTp1, setDraftTp1] = useState('');
   const [draftTp2, setDraftTp2] = useState('');
   const [draftRisk, setDraftRisk] = useState('1.0%');
-  const [draftNotes, setDraftNotes] = useState('');
+  const [draftNotes, setDraftNotes] = useState('Manage Your Risk');
   const [draftPrivateNote, setDraftPrivateNote] = useState('');
   const [draftSnapshot, setDraftSnapshot] = useState('');
   const [draftOutcomeImg, setDraftOutcomeImg] = useState('');
@@ -869,45 +894,73 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
 
     let targetStatus: TradeStatus = 'IN_PROFIT';
     let pipsVal: number | undefined = undefined;
-    let partialVal: number | undefined = undefined;
+    let partialVal: number | undefined =
+      typeof trade.partialPips === 'number' && Number.isFinite(trade.partialPips)
+        ? Math.abs(trade.partialPips)
+        : undefined;
     let note = '';
     let moveBe = false;
+    let outcomeHint: TradeAlertOutcomeHint | undefined = undefined;
+    let dispatchEventKind: 'NEAR_TP1' | 'NEAR_TP2' | undefined = undefined;
+    let floatingPipsVal: number | undefined = undefined;
+    let nearTpRemainingPipsVal: number | undefined = undefined;
 
     if (trigger === 'SL_HIT') {
-      targetStatus = 'CLOSED_LOSS';
-      pipsVal = -Math.abs(Number(metrics.floatingPips.toFixed(1)));
-      note = `Stop Loss level reached near ${metrics.formattedPrice}. (Catch-up sync)`;
+      const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
+      const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
+      const isBreakevenAfterTp1 =
+        trade.status === 'TP1_HIT' &&
+        Number.isFinite(entryNum) &&
+        Number.isFinite(slNum) &&
+        Math.abs(entryNum - slNum) <=
+          Math.max(1e-6, Math.abs(entryNum) * 1e-5);
+      if (isBreakevenAfterTp1) {
+        targetStatus = 'CLOSED_WIN';
+        pipsVal = 0;
+        outcomeHint = 'BREAKEVEN';
+        note = `Remaining position closed at breakeven near ${metrics.formattedPrice} after TP1.`;
+      } else {
+        targetStatus = 'CLOSED_LOSS';
+        pipsVal = -Math.abs(Number(metrics.floatingPips.toFixed(1)));
+        note = `Stop Loss hit near ${metrics.formattedPrice}.`;
+      }
     } else if (trigger === 'TP2_HIT') {
       targetStatus = 'CLOSED_WIN';
       const totalPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-      const banked =
-        typeof trade.partialPips === 'number' && Number.isFinite(trade.partialPips)
-          ? Math.abs(trade.partialPips)
-          : undefined;
-      partialVal = banked;
+      const banked = partialVal;
       pipsVal =
         banked !== undefined
           ? Math.max(0, Number((totalPips - banked).toFixed(1)))
           : totalPips;
-      note = `TP2 target zone reached near ${metrics.formattedPrice}. (Catch-up sync)`;
+      outcomeHint = 'TP2_HIT';
+      note = `TP2 hit near ${metrics.formattedPrice}.`;
     } else if (trigger === 'TP1_HIT') {
       targetStatus = 'TP1_HIT';
       partialVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-      moveBe = true;
-      note = `TP1 target zone reached near ${metrics.formattedPrice}. Securing partial profits and moving SL to breakeven.`;
+      moveBe = trade.autoTp1MoveSlBe !== false;
+      note = `TP1 hit near ${metrics.formattedPrice} (+${partialVal} ${metrics.unitSuffix}).`;
     } else if (trigger === 'PROFIT_TARGET') {
       targetStatus = 'IN_PROFIT';
       pipsVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
       moveBe = Boolean(trade.autoProfitMoveSlBe);
-      note = `Trade running +${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} in profit near ${metrics.formattedPrice}.`;
+      note = `Price reached ${metrics.formattedPrice} (+${pipsVal} ${metrics.unitSuffix}).`;
     } else if (trigger === 'NEAR_TP1' || trigger === 'NEAR_TP2') {
-      targetStatus = 'IN_PROFIT';
-      pipsVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-      note = `Price approaching target near ${metrics.formattedPrice} (+${Math.max(0, metrics.floatingPips).toFixed(1)} ${metrics.unitSuffix} floating).`;
+      targetStatus = trade.status === 'TP1_HIT' ? 'TP1_HIT' : 'IN_PROFIT';
+      floatingPipsVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
+      pipsVal = targetStatus === 'TP1_HIT' ? undefined : floatingPipsVal;
+      dispatchEventKind = trigger;
+      const rawRem =
+        trigger === 'NEAR_TP1'
+          ? metrics.distanceToTp1Pips
+          : metrics.distanceToTp2Pips;
+      nearTpRemainingPipsVal =
+        rawRem !== null ? Number(Math.max(0, rawRem).toFixed(1)) : undefined;
+      note = `Price is near ${metrics.formattedPrice}.`;
     } else if (trigger === 'LIMIT_FILLED') {
       targetStatus = 'ACTIVE';
       pipsVal = undefined;
-      note = `Limit entry zone reached near ${metrics.formattedPrice}. Position is now active.`;
+      partialVal = undefined;
+      note = `Limit entry filled near ${metrics.formattedPrice}.`;
     }
 
     try {
@@ -916,6 +969,12 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         notes: note,
         moveSlToBreakeven: moveBe,
         includeLinks: true,
+        ...(outcomeHint ? { outcomeHint } : {}),
+        ...(dispatchEventKind ? { dispatchEventKind } : {}),
+        ...(floatingPipsVal !== undefined ? { floatingPips: floatingPipsVal } : {}),
+        ...(nearTpRemainingPipsVal !== undefined
+          ? { nearTpRemainingPips: nearTpRemainingPipsVal }
+          : {}),
         ...(trigger === 'LIMIT_FILLED'
           ? { orderType: 'MARKET' as const, preserveTriggerLocks: true }
           : {}),
@@ -1278,6 +1337,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         (status === 'IN_PROFIT' || status === 'TP1_HIT') && moveSlToBreakeven,
       outcomeImageUrl: cleanOutcomeImg || null,
       partialPips: partialVal,
+      ...(status === 'CLOSED_WIN'
+        ? { outcomeHint: pipsVal === 0 ? 'BREAKEVEN' : 'MANUAL_CLOSE' }
+        : {}),
     });
     setOutcomeTradeId(null);
     setPipsInput('');
@@ -1307,7 +1369,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     setDraftTp1('');
     setDraftTp2('');
     setDraftRisk('1.0%');
-    setDraftNotes('');
+    setDraftNotes('Manage Your Risk');
     setDraftPrivateNote('');
     setDraftSnapshot('');
     setDraftOutcomeImg('');
@@ -1340,9 +1402,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   const handleDraftSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const sym = draftSymbol.trim().toUpperCase().slice(0, 20);
-    const notes = draftNotes.trim().slice(0, 1000);
-    if (sym.length < 2 || notes.length < 1) {
-      setDraftError('Symbol and setup notes are required to save a draft.');
+    const notes = (draftNotes.trim() || 'Manage Your Risk').slice(0, 1000);
+    if (sym.length < 2) {
+      setDraftError('Symbol is required to save a draft.');
       return;
     }
     const cleanSnap = draftSnapshot.trim();
@@ -2303,7 +2365,16 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   const shouldCollapseOwnerClosed = closedLiveCount >= 4;
 
                   return liveTrades.map((trade) => {
-                  const st = statusText(trade.status);
+                  const quote =
+                    liveQuotes[trade.symbol.trim().toUpperCase()] ??
+                    liveQuotes[trade.symbol];
+                  const liveMetrics = calculateLiveTradeMetrics(
+                    trade,
+                    quote?.price
+                  );
+                  const isRunningInProfit = isTradeRunningInProfit(trade, liveMetrics);
+                  const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
+                  const st = statusText(effectiveStatus);
                   const isClosedTrade =
                     trade.status === 'CLOSED_WIN' || trade.status === 'CLOSED_LOSS';
                   const isClosedExpanded =
@@ -2402,13 +2473,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   const isOutcome = outcomeTradeId === trade.id;
                   const isTimelineOpen = openOwnerTimelineId === trade.id;
                   const isConfirmDelete = confirmDeleteTradeId === trade.id;
-                  const quote =
-                    liveQuotes[trade.symbol.trim().toUpperCase()] ??
-                    liveQuotes[trade.symbol];
-                  const liveMetrics = calculateLiveTradeMetrics(
-                    trade,
-                    quote?.price
-                  );
                   const timelineEvents = tradeTimelines[trade.id] ?? [];
                   const timelineBadgeCount = Math.max(
                     trade.timelineCount ?? 0,
@@ -2475,10 +2539,30 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             <span className={`text-xs font-semibold ${st.cls}`}>
                               · {st.label}
                             </span>
-                            {(trade.partialPips !== undefined ||
-                              trade.resultPips !== undefined) && (() => {
-                              const total =
-                                (trade.partialPips ?? 0) + (trade.resultPips ?? 0);
+                            {(() => {
+                              const hasLiveRunningPips = Boolean(
+                                isRunningInProfit &&
+                                  liveMetrics &&
+                                  !liveMetrics.isLimitPending
+                              );
+                              const canShowStoredPips =
+                                (trade.partialPips !== undefined ||
+                                  trade.resultPips !== undefined) &&
+                                (trade.status !== 'IN_PROFIT' ||
+                                  (isRunningInProfit &&
+                                    (trade.partialPips ?? 0) +
+                                      (trade.resultPips ?? 0) >
+                                      0));
+                              if (!hasLiveRunningPips && !canShowStoredPips) {
+                                return null;
+                              }
+                              const total = hasLiveRunningPips
+                                ? liveMetrics!.floatingPips
+                                : (trade.partialPips ?? 0) +
+                                  (trade.resultPips ?? 0);
+                              const unitLabel = hasLiveRunningPips
+                                ? liveMetrics!.unitSuffix
+                                : 'pips';
                               return (
                                 <span
                                   className={`text-xs font-mono tabular-nums ${
@@ -2486,7 +2570,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                   }`}
                                 >
                                   ({total >= 0 ? '+' : ''}
-                                  {total.toFixed(1)} pips
+                                  {total.toFixed(1)} {unitLabel}
                                   {trade.partialPips !== undefined &&
                                   trade.partialPips !== 0
                                     ? ` · ${trade.partialPips >= 0 ? '+' : ''}${trade.partialPips.toFixed(
@@ -2599,7 +2683,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => setShareCardPayload({ trade })}
+                            onClick={() =>
+                              setShareCardPayload({ tradeId: trade.id })
+                            }
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#3B82F6] hover:bg-[#2563EB] text-white rounded cursor-pointer whitespace-nowrap"
                           >
                             <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2768,8 +2854,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                     setOutcomeNoteInput((prev) =>
                                       prev.trim()
                                         ? prev
-                                        : `Position currently ${
-                                            liveMetrics.floatingPips >= 0 ? 'running +' : ''
+                                        : `${
+                                            liveMetrics.floatingPips >= 0 ? 'Running +' : ''
                                           }${liveMetrics.floatingPips.toFixed(1)} ${
                                             liveMetrics.unitSuffix
                                           } near ${liveMetrics.formattedPrice}.`
@@ -2790,7 +2876,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 setOutcomeNoteInput((prev) =>
                                   prev.trim()
                                     ? prev
-                                    : 'Trade running +20 pips in profit. Stop Loss moved to breakeven.'
+                                    : 'Running +20 pips in profit. Stop Loss moved to breakeven.'
                                 );
                               }}
                               className="px-2 py-1 text-[11px] font-medium bg-[#0D1118] hover:bg-[#1A2332] border border-[#1E2532] text-[#10B981] rounded cursor-pointer"
@@ -2802,7 +2888,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                               onClick={() => {
                                 setPipsInput('30');
                                 setOutcomeNoteInput((prev) =>
-                                  prev.trim() ? prev : 'Position running +30 pips in profit.'
+                                  prev.trim() ? prev : 'Running +30 pips in profit.'
                                 );
                               }}
                               className="px-2 py-1 text-[11px] font-medium bg-[#0D1118] hover:bg-[#1A2332] border border-[#1E2532] text-[#10B981] rounded cursor-pointer"
@@ -2817,7 +2903,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 setOutcomeNoteInput((prev) =>
                                   prev.trim()
                                     ? prev
-                                    : 'TP1 secured (+30p partial banked). Remaining runner SL moved to breakeven.'
+                                    : 'TP1 hit (+30 pips). Stop Loss moved to breakeven.'
                                 );
                               }}
                               className="px-2 py-1 text-[11px] font-medium bg-[#0D1118] hover:bg-[#1A2332] border border-[#1E2532] text-[#10B981] rounded cursor-pointer"
@@ -2832,7 +2918,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 setOutcomeNoteInput((prev) =>
                                   prev.trim()
                                     ? prev
-                                    : 'Remaining runner closed at breakeven (0 pips).'
+                                    : 'Closed at breakeven (0 pips).'
                                 );
                               }}
                               className="px-2 py-1 text-[11px] font-medium bg-[#0D1118] hover:bg-[#1A2332] border border-[#1E2532] text-[#C5D0DF] rounded cursor-pointer"
@@ -3080,6 +3166,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 ? Math.abs(parsedPart)
                                 : undefined,
                               movedToBreakeven: moveSlToBreakeven,
+                              outcomeHint:
+                                pipsInput.trim() === '0' ? 'BREAKEVEN' : undefined,
                               includeLinks: outcomeIncludeLinks,
                               tradesUrl: `${originUrl}/#trades`,
                               liveChatUrl: `${originUrl}/#live-chat`,
@@ -6880,9 +6968,10 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       )}
 
       <ShareCardModal
-        isOpen={Boolean(shareCardPayload)}
+        isOpen={Boolean(shareCardTrade || shareCardPayload?.recapData)}
         onClose={() => setShareCardPayload(null)}
-        trade={shareCardPayload?.trade ?? null}
+        trade={shareCardTrade}
+        liveMetrics={shareCardLiveMetrics}
         recapData={shareCardPayload?.recapData ?? null}
       />
     </main>

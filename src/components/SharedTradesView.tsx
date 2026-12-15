@@ -44,6 +44,10 @@ import {
 import { BeforeAfterChartSlider } from './BeforeAfterChartSlider';
 import { TradeTimelineList } from './TradeTimelineList';
 import { buildTraderJournalCsv } from '../utils/traderJournalExport';
+import {
+  getDisplayTradeStatus,
+  isTradeRunningInProfit,
+} from '../utils/tradeStatus';
 
 const ShareCardModal = lazy(() =>
   import('./ShareCardModal').then((module) => ({
@@ -163,7 +167,22 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [redeemingInvite, setRedeemingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const [shareModalTrade, setShareModalTrade] = useState<SharedTrade | null>(null);
+  const [shareModalTradeId, setShareModalTradeId] = useState<string | null>(null);
+  const { shareModalTrade, shareModalLiveMetrics } = useMemo(() => {
+    if (!shareModalTradeId) {
+      return { shareModalTrade: null, shareModalLiveMetrics: null };
+    }
+    const found = trades.find((t) => t.id === shareModalTradeId) ?? null;
+    if (!found) {
+      return { shareModalTrade: null, shareModalLiveMetrics: null };
+    }
+    const quote =
+      liveQuotes[found.symbol.trim().toUpperCase()] ?? liveQuotes[found.symbol];
+    return {
+      shareModalTrade: found,
+      shareModalLiveMetrics: calculateLiveTradeMetrics(found, quote?.price),
+    };
+  }, [shareModalTradeId, trades, liveQuotes]);
 
   // Expandable per-card Trade Lifecycle Timeline state
   const [openTimelineId, setOpenTimelineId] = useState<string | null>(null);
@@ -849,7 +868,16 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
             className="fbm-fade-in scroll-mt-24 grid grid-cols-1 lg:grid-cols-2 gap-5"
           >
             {filteredTrades.map((trade) => {
-              const st = formatStatus(trade.status);
+              const liveQuote =
+                liveQuotes[trade.symbol.trim().toUpperCase()] ??
+                liveQuotes[trade.symbol];
+              const liveMetrics = calculateLiveTradeMetrics(
+                trade,
+                liveQuote?.price
+              );
+              const isRunningInProfit = isTradeRunningInProfit(trade, liveMetrics);
+              const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
+              const st = formatStatus(effectiveStatus);
               const isLockedVip = Boolean(trade.isVip && !trade.isUnlocked);
               const rr = isLockedVip ? null : computeRR(trade);
               const isCopied = copiedId === trade.id;
@@ -861,11 +889,6 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
               const timelineEvents = !isLockedVip
                 ? tradeTimelines[trade.id] ?? []
                 : [];
-              const liveQuote = liveQuotes[trade.symbol.toUpperCase()];
-              const liveMetrics = calculateLiveTradeMetrics(
-                trade,
-                liveQuote?.price
-              );
 
               const defaultSignalImg = getDefaultSignalImage(
                 trade.side,
@@ -914,12 +937,21 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                   ? `${Math.floor(mins / 60)}h ago`
                   : `${Math.floor(mins / 1440)}d ago`;
 
-              const totalPips =
-                (trade.partialPips ?? 0) + (trade.resultPips ?? 0);
+              const hasLiveRunningPips = Boolean(
+                isRunningInProfit && liveMetrics && !liveMetrics.isLimitPending
+              );
+              const totalPips = hasLiveRunningPips
+                ? liveMetrics!.floatingPips
+                : (trade.partialPips ?? 0) + (trade.resultPips ?? 0);
+              const pipsUnit = hasLiveRunningPips
+                ? liveMetrics!.unitSuffix
+                : 'pips';
               const hasDisplayablePips =
-                (trade.resultPips !== undefined ||
+                hasLiveRunningPips ||
+                ((trade.resultPips !== undefined ||
                   trade.partialPips !== undefined) &&
-                (trade.status !== 'IN_PROFIT' || totalPips > 0);
+                  (trade.status !== 'IN_PROFIT' ||
+                    (isRunningInProfit && totalPips > 0)));
 
               const isClosedTrade =
                 trade.status === 'CLOSED_WIN' || trade.status === 'CLOSED_LOSS';
@@ -1107,8 +1139,8 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                             }`}
                           >
                             {totalPips >= 0 ? '+' : ''}
-                            {totalPips.toFixed(1)} pips
-                            {trade.status === 'IN_PROFIT' ? ' running' : ''}
+                            {totalPips.toFixed(1)} {pipsUnit}
+                            {isRunningInProfit ? ' running' : ''}
                           </div>
                         )}
                         {trade.partialPips !== undefined &&
@@ -1311,7 +1343,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                             onClick={() => setChartModalTrade(trade)}
                             className="block w-full cursor-pointer group focus:outline-none"
                             aria-label={`Inspect ${trade.symbol} ${
-                              trade.status === 'IN_PROFIT'
+                              isRunningInProfit
                                 ? 'profits running chart'
                                 : 'outcome recap chart'
                             }`}
@@ -1319,7 +1351,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                             <img
                               src={safeOutcomeImg}
                               alt={`${trade.symbol} ${
-                                trade.status === 'IN_PROFIT'
+                                isRunningInProfit
                                   ? 'profits running chart'
                                   : 'outcome recap chart'
                               }`}
@@ -1327,7 +1359,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                               className="w-full max-h-36 object-contain bg-[#090C11] transition-transform duration-200 group-hover:scale-[1.01]"
                             />
                             <div className="px-2.5 py-1 text-[11px] font-semibold text-[#10B981] bg-[#0D131D] border-t border-[#1E2532] text-left">
-                              {trade.status === 'IN_PROFIT'
+                              {isRunningInProfit
                                 ? 'Profits Running Chart'
                                 : 'Outcome Recap Chart'}
                             </div>
@@ -1388,7 +1420,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                         >
                           <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
                           {safeOutcomeImg
-                            ? trade.status === 'IN_PROFIT'
+                            ? isRunningInProfit
                               ? 'Compare Entry & Profits Running Slider'
                               : 'Compare Before / After Slider'
                             : 'Inspect Entry Setup Chart'}
@@ -1885,7 +1917,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShareModalTrade(trade)}
+                          onClick={() => setShareModalTradeId(trade.id)}
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#3B82F6] hover:bg-[#2563EB] text-white rounded-md transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1969,10 +2001,20 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                 const hasAfter = isSafeTradeImageUrl(
                   chartModalTrade.outcomeImageUrl
                 );
-                const afterLabel =
-                  chartModalTrade.status === 'IN_PROFIT'
-                    ? 'After · Profits Running'
-                    : 'After · Outcome Recap';
+                const chartModalQuote =
+                  liveQuotes[chartModalTrade.symbol.trim().toUpperCase()] ??
+                  liveQuotes[chartModalTrade.symbol];
+                const chartModalLiveMetrics = calculateLiveTradeMetrics(
+                  chartModalTrade,
+                  chartModalQuote?.price
+                );
+                const chartModalRunningInProfit = isTradeRunningInProfit(
+                  chartModalTrade,
+                  chartModalLiveMetrics
+                );
+                const afterLabel = chartModalRunningInProfit
+                  ? 'After · Profits Running'
+                  : 'After · Outcome Recap';
 
                 if (hasAfter && chartCompareMode === 'slider') {
                   return (
@@ -2021,7 +2063,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-[#10B981]">
-                            {chartModalTrade.status === 'IN_PROFIT'
+                            {chartModalRunningInProfit
                               ? 'Profits Running Chart'
                               : 'After: Outcome Recap Chart'}
                           </span>
@@ -2042,7 +2084,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                           <img
                             src={chartModalTrade.outcomeImageUrl}
                             alt={
-                              chartModalTrade.status === 'IN_PROFIT'
+                              chartModalRunningInProfit
                                 ? `${chartModalTrade.symbol} profits running chart`
                                 : `${chartModalTrade.symbol} outcome recap chart`
                             }
@@ -2077,8 +2119,9 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
       <Suspense fallback={null}>
         <ShareCardModal
           isOpen={Boolean(shareModalTrade)}
-          onClose={() => setShareModalTrade(null)}
+          onClose={() => setShareModalTradeId(null)}
           trade={shareModalTrade}
+          liveMetrics={shareModalLiveMetrics}
         />
       </Suspense>
     </section>

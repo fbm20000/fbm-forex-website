@@ -28,7 +28,10 @@ import {
   isSafeTradeImageUrl,
   uploadChartImageToStorage,
 } from '../utils/forexMath';
-import { buildFormattedTradeAlert } from '../utils/telegramPreview';
+import {
+  buildFormattedTradeAlert,
+  buildVipPublicTeaserAlert,
+} from '../utils/telegramPreview';
 
 interface ShareTradeModalProps {
   isOpen: boolean;
@@ -84,7 +87,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
   const [tp2, setTp2] = useState('');
   const [riskPct, setRiskPct] = useState('1.0%');
   const [riskOff, setRiskOff] = useState(true);
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState('Manage Your Risk');
   const [snapshotUrl, setSnapshotUrl] = useState('');
   const [isVip, setIsVip] = useState(false);
   const [dispatchAlerts, setDispatchAlerts] = useState(true);
@@ -212,24 +215,14 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
 
   const telegramFreeTeaserPreview =
     showTelegramPreview && isVip && targetChannel !== 'VIP_ONLY'
-      ? buildFormattedTradeAlert({
+      ? buildVipPublicTeaserAlert({
           symbol: previewSymbol,
           side,
           orderType,
           timeframe,
           status: 'ACTIVE',
           eventKind: 'NEW_TRADE',
-          entryPrice: entryPrice.trim() || 'TBD',
-          stopLoss: stopLoss.trim() || 'TBD',
-          tp1: tp1.trim() || undefined,
-          tp2: tp2.trim() || undefined,
-          riskPct: riskOff ? 'Off' : riskPct.trim() || 'Off',
-          notes: notes.trim() || undefined,
-          isVip: true,
-          revealVipLevels: false,
-          includeLinks,
           tradesUrl: `${originUrl}/#trades`,
-          liveChatUrl: `${originUrl}/#live-chat`,
         }).plainText
       : '';
 
@@ -342,11 +335,6 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
       ? 'Off'
       : (riskPct.trim() || 'Off').slice(0, 16);
 
-    const execDescriptor =
-      orderType === 'LIMIT'
-        ? `${side.toLowerCase()} limit`
-        : side.toLowerCase();
-
     const cleanProfitPips =
       autoProfitAlertEnabled && Number.isFinite(parsedProfitPips) && parsedProfitPips > 0
         ? Number(parsedProfitPips.toFixed(1))
@@ -376,10 +364,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
         ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
         ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
         riskPct: finalRisk,
-        notes: (
-          notes.trim() ||
-          `${timeframe} ${execDescriptor} setup on ${finalSymbol} with invalidation at ${stopLoss.trim()}.`
-        ).slice(0, 1000),
+        notes: (notes.trim() || 'Manage Your Risk').slice(0, 1000),
         snapshotUrl: cleanSnapshot,
         isVip,
         dispatchAlerts,
@@ -399,7 +384,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
       setStopLoss('');
       setTp1('');
       setTp2('');
-      setNotes('');
+      setNotes('Manage Your Risk');
       setSnapshotUrl('');
       setIsVip(false);
       setTargetChannel('AUTO');

@@ -7,6 +7,8 @@ import { buildFormattedCampaignAlert } from '../../src/utils/scheduleMath.js';
 import {
   buildFormattedRecapAlert,
   buildFormattedTradeAlert,
+  buildVipPublicTeaserAlert,
+  type TradeAlertOutcomeHint,
 } from '../../src/utils/telegramPreview.js';
 import type { VerifiedFirebaseUser } from './auth.js';
 import { OWNER_EMAIL } from './auth.js';
@@ -1682,6 +1684,7 @@ export interface DispatchPayload {
   partialPips?: unknown;
   floatingPips?: unknown;
   nearTpRemainingPips?: unknown;
+  outcomeHint?: unknown;
   periodLabel?: unknown;
   totalClosed?: unknown;
   wins?: unknown;
@@ -2389,6 +2392,13 @@ export async function dispatchOwnerAlerts(options: {
       Number.isFinite(body.nearTpRemainingPips)
         ? body.nearTpRemainingPips
         : undefined;
+    const rawOutcomeHint = cleanStr(body.outcomeHint, 20).toUpperCase();
+    const outcomeHint: TradeAlertOutcomeHint | undefined =
+      rawOutcomeHint === 'TP2_HIT' ||
+      rawOutcomeHint === 'BREAKEVEN' ||
+      rawOutcomeHint === 'MANUAL_CLOSE'
+        ? (rawOutcomeHint as TradeAlertOutcomeHint)
+        : undefined;
 
     if (symbol.length < 2 || !side || !timeframe) {
       return {
@@ -2461,67 +2471,22 @@ export async function dispatchOwnerAlerts(options: {
 
     isVipTradeAlert = isVip;
     if (isVip) {
-      const orderLabel =
-        orderType === 'LIMIT'
-          ? `${side} LIMIT`
-          : orderType === 'MARKET'
-          ? `${side} MARKET`
-          : side;
-      const totalSettled =
-        (typeof partialPips === 'number' ? partialPips : 0) +
-        (typeof resultPips === 'number' ? resultPips : 0);
-      const hasAnySettled =
-        typeof partialPips === 'number' || typeof resultPips === 'number';
-      const pipBadge = hasAnySettled
-        ? `${totalSettled > 0 ? '+' : ''}${
-            Number.isInteger(totalSettled)
-              ? totalSettled.toFixed(0)
-              : totalSettled.toFixed(1)
-          } pips`
-        : '';
-
-      if (
-        status === 'CLOSED_LOSS' ||
-        eventKind === 'NEAR_TP1' ||
-        eventKind === 'NEAR_TP2'
-      ) {
+      const teaser = buildVipPublicTeaserAlert({
+        symbol,
+        side,
+        orderType,
+        timeframe,
+        status,
+        eventKind,
+        resultPips,
+        partialPips,
+        outcomeHint,
+        tradesUrl,
+      });
+      if (teaser.skip) {
         skipPublicTeaser = true;
-      } else if (
-        eventKind !== 'TRADE_UPDATE' &&
-        (status === 'TP1_HIT' || status === 'CLOSED_WIN' || status === 'IN_PROFIT')
-      ) {
-        const statusTitle =
-          status === 'TP1_HIT'
-            ? 'TP1 HIT'
-            : status === 'CLOSED_WIN'
-            ? 'TARGET HIT · CLOSED WIN'
-            : 'IN PROFIT';
-        vipPublicTeaserHtml = [
-          `🔒 <b>FBM FOREX VIP RESULT — ${escapeHtml(symbol)} (${escapeHtml(
-            timeframe
-          )})</b>`,
-          `• <b>Setup:</b> ${escapeHtml(orderLabel)}\n• <b>Outcome:</b> ${escapeHtml(
-            statusTitle
-          )}${pipBadge ? ` (<b>${escapeHtml(pipBadge)}</b>)` : ''}`,
-          '<i>Exact entries, stop loss, and live management alerts are sent first inside VIP.</i>',
-          tradesUrl.startsWith('https://')
-            ? `👉 <a href="${escapeHtml(tradesUrl)}">Unlock VIP Membership</a>`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
       } else {
-        vipPublicTeaserHtml = [
-          `🔒 <b>NEW VIP SIGNAL POSTED — ${escapeHtml(symbol)}</b>`,
-          `• <b>Direction:</b> ${escapeHtml(orderLabel)} (${escapeHtml(
-            timeframe
-          )})\n• <b>Levels:</b> Entry, Stop Loss &amp; Take Profit targets are locked for VIP members.`,
-          tradesUrl.startsWith('https://')
-            ? `👉 <a href="${escapeHtml(tradesUrl)}">View &amp; Request VIP Access</a>`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        vipPublicTeaserHtml = teaser.htmlText;
       }
 
       if (tradesUrl.startsWith('https://')) {
@@ -2557,6 +2522,7 @@ export async function dispatchOwnerAlerts(options: {
       movedToBreakeven,
       includeLinks: false,
       editedInPlace: willEditInPlace,
+      outcomeHint,
     });
     const vipUnlockedBuilt = isVip
       ? buildFormattedTradeAlert({
@@ -2581,6 +2547,7 @@ export async function dispatchOwnerAlerts(options: {
           movedToBreakeven,
           includeLinks: false,
           editedInPlace: willEditInPlace,
+          outcomeHint,
         })
       : builtLockedOrPublic;
 
@@ -2594,11 +2561,11 @@ export async function dispatchOwnerAlerts(options: {
           tradesUrl.startsWith('https://') && liveChatUrl.startsWith('https://')
             ? `🔗 <a href="${escapeHtml(
                 tradesUrl
-              )}">View Full Setup on Website</a>  •  <a href="${escapeHtml(
+              )}">View Setup on Website</a>  •  <a href="${escapeHtml(
                 liveChatUrl
-              )}">Join Live Q&amp;A</a>`
-            : 'View full setup and join Live Q&A on the website:',
-        primaryPromptPlain: 'View full setup and join Live Q&A on the website:',
+              )}">Live Q&amp;A</a>`
+            : 'View setup and Live Q&A on the website:',
+        primaryPromptPlain: 'View setup and Live Q&A on the website:',
       });
 
       htmlText = [builtLockedOrPublic.htmlText, links.html]
