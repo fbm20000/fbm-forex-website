@@ -3058,6 +3058,14 @@ export async function dispatchOwnerAlerts(options: {
       (message) =>
         console.warn(
           `Trade ${tradeId || 'unknown'}: ${message}`
+        ),
+      () =>
+        deliverToTelegramChat(
+          targetChatId,
+          messageHtml,
+          photoSource,
+          markup,
+          editMessageId
         )
     );
     tradeReplyResults.push(result);
@@ -3594,7 +3602,9 @@ export async function dispatchOwnerAlerts(options: {
     alertType !== 'VIP_EXPIRED' &&
     alertType !== 'VIP_REVOKE'
   ) {
-    const effectiveTargetChannel = isTradeUpdateReply
+    const hasAnyOriginalTradeMessage =
+      hasOriginalFreeMessage || hasOriginalVipMessage;
+    const effectiveTargetChannel = isTradeUpdateReply && hasAnyOriginalTradeMessage
       ? hasOriginalFreeMessage && hasOriginalVipMessage
         ? 'BOTH'
         : hasOriginalVipMessage
@@ -3610,7 +3620,7 @@ export async function dispatchOwnerAlerts(options: {
 
     if (effectiveTargetChannel === 'VIP_ONLY') {
       telegramStatus = tgChatId ? 'skipped' : 'not_configured';
-      if (tgVipChatId || isTradeUpdateReply) {
+      if (tgVipChatId || (isTradeUpdateReply && hasOriginalVipMessage)) {
         const vipRes = await deliverTradeAlertToChat(
           'vip',
           tgVipChatId,
@@ -3632,7 +3642,7 @@ export async function dispatchOwnerAlerts(options: {
       }
     } else if (effectiveTargetChannel === 'FREE_ONLY') {
       vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
-      if (tgChatId || isTradeUpdateReply) {
+      if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
@@ -3652,7 +3662,7 @@ export async function dispatchOwnerAlerts(options: {
         }
       }
     } else if (effectiveTargetChannel === 'BOTH') {
-      if (tgChatId || isTradeUpdateReply) {
+      if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
@@ -3727,7 +3737,7 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         telegramStatus = tgChatId ? 'skipped' : vipTelegramStatus;
       }
-    } else if (tgChatId || isTradeUpdateReply) {
+    } else if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
       const freeHtml =
         isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
       const freeMarkup =

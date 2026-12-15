@@ -73,7 +73,8 @@ export async function sendTelegramTradeUpdateReply(
   send: (
     original: TelegramTradeOriginalMessageRef
   ) => Promise<TelegramTradeDeliveryResult>,
-  log: (message: string) => void = (message) => console.warn(message)
+  log: (message: string) => void = (message) => console.warn(message),
+  sendWithoutOriginal?: () => Promise<TelegramTradeDeliveryResult>
 ): Promise<TelegramTradeDeliveryResult> {
   const original = Array.isArray(refs)
     ? refs
@@ -83,8 +84,24 @@ export async function sendTelegramTradeUpdateReply(
 
   if (!original) {
     log(
-      `Telegram trade update skipped: missing or invalid original ${channel} setup message reference.`
+      `Telegram trade update has no valid original ${channel} setup message reference.`
     );
+    if (sendWithoutOriginal) {
+      try {
+        return await sendWithoutOriginal();
+      } catch (error) {
+        const detail =
+          error instanceof Error ? error.message : 'Unknown send error';
+        log(
+          `Telegram standalone trade update outcome is unknown for ${channel}: ${detail}`
+        );
+        return {
+          ok: false,
+          error: 'Telegram alert delivery outcome is unknown; automatic retry was stopped to avoid duplicates.',
+          retryable: false,
+        };
+      }
+    }
     return {
       ok: false,
       error: `Original ${channel} setup message reference is missing or invalid.`,

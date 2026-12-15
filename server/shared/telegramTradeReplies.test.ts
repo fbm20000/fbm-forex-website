@@ -72,6 +72,32 @@ test('does not send when the original reference is missing or malformed', async 
   assert.equal(logs.length, 1);
 });
 
+test('sends a standalone trade update when its original setup reference is missing', async () => {
+  let replyCount = 0;
+  let standaloneCount = 0;
+  const result = await sendTelegramTradeUpdateReply(
+    ['free:not-a-chat:0'],
+    'vip',
+    async () => {
+      replyCount += 1;
+      return { ok: true };
+    },
+    () => {},
+    async () => {
+      standaloneCount += 1;
+      return { ok: true, messageIds: [45], chatId: '-100555' };
+    }
+  );
+
+  assert.equal(replyCount, 0);
+  assert.equal(standaloneCount, 1);
+  assert.deepEqual(result, {
+    ok: true,
+    messageIds: [45],
+    chatId: '-100555',
+  });
+});
+
 test('does not retry unknown send outcomes, but permits explicit safe failures', async () => {
   const unknownOutcome = await sendTelegramTradeUpdateReply(
     ['vip:-100555:44'],
