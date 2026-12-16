@@ -95,7 +95,7 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
     useState<TelegramTargetChannel>('AUTO');
   const [autoTriggerAlerts, setAutoTriggerAlerts] = useState(true);
   const [autoProfitAlertEnabled, setAutoProfitAlertEnabled] = useState(true);
-  const [autoProfitPipsInput, setAutoProfitPipsInput] = useState('30');
+  const [autoProfitPipsInput, setAutoProfitPipsInput] = useState('100');
   const [profitPipsTouched, setProfitPipsTouched] = useState(false);
   const [autoProfitMoveSlBe, setAutoProfitMoveSlBe] = useState(false);
   const [autoTp1MoveSlBe, setAutoTp1MoveSlBe] = useState(true);

@@ -226,24 +226,7 @@ export function calculateTradePipsSummary(
   const tp2Rr =
     stopPips && stopPips > 0 && tp2Pips ? tp2Pips / stopPips : null;
 
-  const upper = symbol.toUpperCase();
-  const isCrypto = upper.includes('BTC') || upper.includes('ETH');
-  const baseDefaultProfitPips = isCrypto ? 300 : 30;
-  let suggestedProfitAlertPips = baseDefaultProfitPips;
-
-  if (tp1Pips && tp1Pips > 0) {
-    if (isCrypto && tp1Pips < 400) {
-      suggestedProfitAlertPips = Math.max(
-        50,
-        Math.round((tp1Pips * 0.5) / 50) * 50
-      );
-    } else if (!isCrypto && tp1Pips < 40) {
-      suggestedProfitAlertPips = Math.max(
-        5,
-        Math.round((tp1Pips * 0.5) / 5) * 5
-      );
-    }
-  }
+  const suggestedProfitAlertPips = 100;
 
   return {
     unitSuffix: spec.unitSuffix,

@@ -593,7 +593,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     telegramTarget: 'AUTO' as TelegramTargetChannel,
     autoTriggerAlerts: false,
     autoProfitAlertEnabled: false,
-    autoProfitPips: '30',
+    autoProfitPips: '100',
     autoProfitMoveSlBe: false,
     autoTp1MoveSlBe: true,
     autoNearTp1Enabled: false,

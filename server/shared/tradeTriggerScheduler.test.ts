@@ -95,6 +95,13 @@ test('handles breakeven stop-outs, limit fills, and per-trigger alert settings',
   );
 });
 
+test('evaluates VIP trades using their server-loaded private levels', () => {
+  const vipTrade = { ...trade, isVip: true };
+  const stopped = buildTradeTriggerPlan(vipTrade, 1.0899);
+  assert.equal(stopped?.trigger, 'SL_HIT');
+  assert.equal(stopped?.status, 'CLOSED_LOSS');
+});
+
 test('retries only explicit safe failures and records partial and uncertain delivery', () => {
   const retry = resolveTradeTriggerDeliveryOutcome(
     {

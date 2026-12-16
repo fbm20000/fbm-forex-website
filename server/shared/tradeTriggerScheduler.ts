@@ -226,7 +226,10 @@ export function buildTradeTriggerPlan(
   trade: TriggerTrade,
   livePrice: number
 ): TradeTriggerPlan | null {
-  const metrics = calculateLiveTradeMetrics(trade, livePrice);
+  const metrics = calculateLiveTradeMetrics(
+    trade.isVip ? { ...trade, isUnlocked: true } : trade,
+    livePrice
+  );
   if (!metrics?.trigger) return null;
   const trigger = metrics.trigger as TradeTrigger;
   const isEnabled =
