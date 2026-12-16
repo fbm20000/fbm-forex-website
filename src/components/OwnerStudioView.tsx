@@ -99,6 +99,7 @@ import {
   type TradeAlertOutcomeHint,
 } from '../utils/telegramPreview';
 import { formatRemainingCountdown } from '../utils/time';
+import { getLiveQuoteAgeMs, isLiveQuoteFresh } from '../utils/quoteFreshness';
 import { ShareCardModal } from './ShareCardModal';
 import { ScheduledCampaignsPanel } from './ScheduledCampaignsPanel';
 import { ShareRecapCardData } from '../utils/shareCardCanvas';
@@ -683,6 +684,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     vipTelegramError?: string;
     emailError?: string;
   } | null>(null);
+  const tradeTriggerScheduler = alertConfigStatus?.tradeTriggerScheduler;
 
   // Draft composer / editor state
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
@@ -2368,9 +2370,11 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   const quote =
                     liveQuotes[trade.symbol.trim().toUpperCase()] ??
                     liveQuotes[trade.symbol];
+                  const quoteFresh = isLiveQuoteFresh(quote, nowMs);
+                  const quoteAgeMs = getLiveQuoteAgeMs(quote, nowMs);
                   const liveMetrics = calculateLiveTradeMetrics(
                     trade,
-                    quote?.price
+                    quoteFresh ? quote?.price : undefined
                   );
                   const isRunningInProfit = isTradeRunningInProfit(trade, liveMetrics);
                   const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
@@ -2539,6 +2543,16 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                             <span className={`text-xs font-semibold ${st.cls}`}>
                               · {st.label}
                             </span>
+                            {!isClosedTrade && !quoteFresh && (
+                              <span
+                                className="text-[11px] font-semibold text-[#F59E0B]"
+                                title="Server-side auto triggers ignore missing or stale prices."
+                              >
+                                · {quoteAgeMs === null
+                                  ? 'Price feed unavailable'
+                                  : 'Price stale — triggers paused'}
+                              </span>
+                            )}
                             {(() => {
                               const hasLiveRunningPips = Boolean(
                                 isRunningInProfit &&
@@ -2660,7 +2674,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onToggleAutoTrigger(trade)}
-                                title="Automatically dispatch Telegram and update status on TP1, TP2, SL, or Limit hit while Owner tab is open"
+                                title="Automatically check price triggers and deliver Telegram updates from the server scheduler, even when Owner Studio is closed"
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border cursor-pointer whitespace-nowrap ${
                                   trade.autoTriggerAlerts
                                     ? 'bg-[#231A09] border-[#F59E0B]/60 text-[#F59E0B]'
@@ -5772,6 +5786,9 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     <span className="font-mono text-[#F59E0B]">TELEGRAM_VIP_CHAT_ID</span> to
                     route full VIP entries to a private VIP channel and teasers + wins to your public channel.
                   </p>
+                  <p className="text-[11px] text-[#8B97A8] mt-1">
+                    Test VIP Channel sends a real test post and reports whether Telegram accepted it.
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -5811,7 +5828,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 disabled:opacity-50 text-[#F59E0B] rounded-md cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                      {testingVipAlert ? 'Testing VIP...' : 'Test VIP Channel'}
+                      {testingVipAlert ? 'Testing VIP...' : 'Verify VIP Posting'}
                     </button>
                   )}
 
@@ -5834,6 +5851,79 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {tradeTriggerScheduler && (
+                <div className="border border-[#1E2532] bg-[#090D14] rounded-md p-3.5 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      Server-side trade monitoring
+                    </span>
+                    <span
+                      className={
+                        tradeTriggerScheduler.lastError ||
+                        !tradeTriggerScheduler.lastRunAt ||
+                        nowMs - tradeTriggerScheduler.lastRunAt > 180_000
+                          ? 'font-mono text-[#F59E0B]'
+                          : 'font-mono text-[#10B981]'
+                      }
+                    >
+                      {tradeTriggerScheduler.lastRunAt
+                        ? `Last check ${Math.max(0, Math.floor((nowMs - tradeTriggerScheduler.lastRunAt) / 1000))}s ago`
+                        : 'Waiting for first scheduled check'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#9BA7B8]">
+                    Scanned {tradeTriggerScheduler.scannedTrades} trades ·{' '}
+                    {tradeTriggerScheduler.freshQuotes} fresh quotes ·{' '}
+                    {tradeTriggerScheduler.staleQuotes} stale or missing quotes ·{' '}
+                    {tradeTriggerScheduler.queuedTriggers} triggers queued last run
+                  </div>
+                  {tradeTriggerScheduler.lastError && (
+                    <div className="text-[11px] text-[#EF4444]">
+                      Scheduler error: {tradeTriggerScheduler.lastError}
+                    </div>
+                  )}
+                  {tradeTriggerScheduler.deliveries.length > 0 && (
+                    <div className="space-y-1.5 border-t border-[#18202C] pt-2">
+                      <div className="font-semibold text-[#C5D0DF]">
+                        Recent automatic trigger deliveries
+                      </div>
+                      {tradeTriggerScheduler.deliveries.slice(0, 5).map((delivery) => (
+                        <div
+                          key={delivery.eventId}
+                          className="flex flex-wrap items-start justify-between gap-2 border-b border-[#151B25] py-1.5 last:border-0"
+                        >
+                          <div>
+                            <span className="font-mono text-[#3B82F6]">
+                              {delivery.symbol}
+                            </span>
+                            <span className="text-[#C5D0DF]">
+                              {' '}· {delivery.trigger.replace(/_/g, ' ')}
+                            </span>
+                            <div className="text-[10px] text-[#8B97A8]">
+                              Free: {delivery.telegramStatus ?? '—'} · VIP:{' '}
+                              {delivery.vipTelegramStatus ?? '—'} · attempts {delivery.attempts}
+                              {delivery.retryAt
+                                ? ` · retry ${new Date(delivery.retryAt).toLocaleTimeString()}`
+                                : ''}
+                            </div>
+                            {(delivery.telegramError || delivery.vipTelegramError) && (
+                              <div className="text-[10px] text-[#EF4444]">
+                                {[delivery.telegramError, delivery.vipTelegramError]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                          <span className="font-mono text-[10px] text-[#9BA7B8]">
+                            {delivery.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Live Telegram Channel Subscriber Counts */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-[#18202C] pt-4 text-xs">

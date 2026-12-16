@@ -124,6 +124,7 @@ import {
 } from './utils/forexMath';
 import { fetchAutoEconomicCalendar } from './utils/economicCalendar';
 import { fetchLiveQuotes } from './utils/liveQuotes';
+import { isLiveQuoteFresh } from './utils/quoteFreshness';
 import {
   buildWeeklyRecapStatsBlock,
   computeNextRunAtMs,
@@ -392,11 +393,8 @@ export default function App() {
   const chatMsgHydratedRef = useRef<string | null>(null);
   const seenChatMsgIdsRef = useRef<Set<string>>(new Set());
   const firedTriggerKeysRef = useRef<Set<string>>(new Set());
-  const autoDispatchedKeysRef = useRef<Set<string>>(new Set());
-  const inFlightAutoTriggersRef = useRef<Set<string>>(new Set());
-  const autoTriggerRetryAtRef = useRef<Record<string, number>>({});
 
-  const clearTradeAutoTriggerLocks = useCallback((tradeId: string) => {
+  const clearTradeLocalTriggerAlerts = useCallback((tradeId: string) => {
     const triggers = [
       'TP1_HIT',
       'TP2_HIT',
@@ -407,16 +405,7 @@ export default function App() {
       'NEAR_TP2',
     ] as const;
     triggers.forEach((trig) => {
-      const key = `${tradeId}:${trig}`;
-      firedTriggerKeysRef.current.delete(key);
-      autoDispatchedKeysRef.current.delete(key);
-      inFlightAutoTriggersRef.current.delete(key);
-      delete autoTriggerRetryAtRef.current[key];
-      try {
-        window.localStorage.removeItem(`fbm_trig_${tradeId}_${trig}`);
-      } catch {
-        // Ignore storage error
-      }
+      firedTriggerKeysRef.current.delete(`${tradeId}:${trig}`);
     });
   }, []);
 
@@ -937,6 +926,10 @@ export default function App() {
             timelineCount:
               typeof data.timelineCount === 'number'
                 ? data.timelineCount
+                : undefined,
+            autoTriggerCycle:
+              typeof data.autoTriggerCycle === 'number'
+                ? data.autoTriggerCycle
                 : undefined,
             autoTriggerAlerts: Boolean(data.autoTriggerAlerts),
             telegramTarget:
@@ -4355,6 +4348,7 @@ export default function App() {
           ? nextNearBuffer
           : trade.autoNearTpBufferPips ?? deleteField(),
     };
+    const nextAutoTriggerCycle = (trade.autoTriggerCycle ?? 0) + 1;
 
     const nextStatus: TradeStatus = updates.resetToActive ? 'ACTIVE' : trade.status;
     const statusResetFields = updates.resetToActive
@@ -4417,6 +4411,7 @@ export default function App() {
           outcomeImageUrl: deleteField(),
           isVip: true,
           timelineCount: nextCount,
+          autoTriggerCycle: nextAutoTriggerCycle,
           ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
@@ -4452,6 +4447,7 @@ export default function App() {
             : deleteField(),
           isVip: false,
           timelineCount: nextCount,
+          autoTriggerCycle: nextAutoTriggerCycle,
           ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
@@ -4474,7 +4470,7 @@ export default function App() {
       }
       await batch.commit();
       if (updates.resetToActive || (nextStatus !== 'CLOSED_WIN' && nextStatus !== 'CLOSED_LOSS')) {
-        clearTradeAutoTriggerLocks(trade.id);
+        clearTradeLocalTriggerAlerts(trade.id);
       }
       showToast(
         updates.resetToActive
@@ -4604,6 +4600,9 @@ export default function App() {
       const batch = writeBatch(db);
       batch.update(doc(db, 'sharedTrades', trade.id), {
         status,
+        ...(status === 'ACTIVE' && !options?.preserveTriggerLocks
+          ? { autoTriggerCycle: (trade.autoTriggerCycle ?? 0) + 1 }
+          : {}),
         ...(options?.orderType ? { orderType: options.orderType } : {}),
         resultPips: safeResultPips !== undefined ? safeResultPips : deleteField(),
         partialPips: nextPartialPips !== undefined ? nextPartialPips : deleteField(),
@@ -4695,7 +4694,7 @@ export default function App() {
       }
       await batch.commit();
       if (status === 'ACTIVE' && !options?.preserveTriggerLocks) {
-        clearTradeAutoTriggerLocks(trade.id);
+        clearTradeLocalTriggerAlerts(trade.id);
       }
       showToast(
         isLimitFillTransition
@@ -4818,7 +4817,7 @@ export default function App() {
     try {
       await updateDoc(doc(db, 'sharedTrades', trade.id), updateFields);
       if (nextVal) {
-        clearTradeAutoTriggerLocks(trade.id);
+        clearTradeLocalTriggerAlerts(trade.id);
       }
       showToast(
         nextVal
@@ -4836,12 +4835,7 @@ export default function App() {
 
 
 
-  const handleUpdateStatusRef = useRef(handleUpdateStatus);
-  handleUpdateStatusRef.current = handleUpdateStatus;
-  const dispatchTradeAlertResultRef = useRef(dispatchTradeAlertResult);
-  dispatchTradeAlertResultRef.current = dispatchTradeAlertResult;
-
-  // Owner Price Trigger Chime + Desktop Notifications + Optional Per-Trade Auto-Trigger Telegram
+  // Owner-local trigger chime and desktop notifications
   useEffect(() => {
     if (!authReady || !isAdmin || !firebaseUser) return;
 
@@ -4849,18 +4843,11 @@ export default function App() {
       if (trade.isVip && !trade.isUnlocked) continue;
       const quote =
         liveQuotes[trade.symbol.trim().toUpperCase()] ?? liveQuotes[trade.symbol];
+      if (!isLiveQuoteFresh(quote)) continue;
       const metrics = calculateLiveTradeMetrics(trade, quote?.price);
       if (!metrics?.trigger) continue;
 
       const eventKey = `${trade.id}:${metrics.trigger}`;
-      const storageKey = `fbm_trig_${trade.id}_${metrics.trigger}`;
-      let alreadyPersisted = false;
-      try {
-        const savedTriggerState = window.localStorage.getItem(storageKey);
-        alreadyPersisted = savedTriggerState === '1' || savedTriggerState === 'stopped';
-      } catch {
-        alreadyPersisted = false;
-      }
 
       if (!firedTriggerKeysRef.current.has(eventKey)) {
         firedTriggerKeysRef.current.add(eventKey);
@@ -4942,326 +4929,6 @@ export default function App() {
           }
         }
       }
-
-      const shouldAutoDispatch =
-        metrics.trigger === 'PROFIT_TARGET'
-          ? Boolean(trade.autoProfitAlertEnabled)
-          : metrics.trigger === 'NEAR_TP1'
-          ? Boolean(trade.autoNearTp1Enabled)
-          : metrics.trigger === 'NEAR_TP2'
-          ? Boolean(trade.autoNearTp2Enabled)
-          : Boolean(trade.autoTriggerAlerts);
-
-      const retryAt = autoTriggerRetryAtRef.current[eventKey] ?? 0;
-
-      if (
-        shouldAutoDispatch &&
-        !autoDispatchedKeysRef.current.has(eventKey) &&
-        !inFlightAutoTriggersRef.current.has(eventKey) &&
-        !alreadyPersisted &&
-        Date.now() >= retryAt
-      ) {
-        inFlightAutoTriggersRef.current.add(eventKey);
-
-        const markPersisted = () => {
-          autoDispatchedKeysRef.current.add(eventKey);
-          try {
-            window.localStorage.setItem(storageKey, '1');
-          } catch {
-            // Ignore storage limit errors
-          }
-        };
-
-        const markRetryOrPause = (
-          unconfigured: boolean,
-          retryable: boolean,
-          label: string
-        ) => {
-          if (unconfigured) {
-            autoDispatchedKeysRef.current.add(eventKey);
-          } else if (!retryable) {
-            autoDispatchedKeysRef.current.add(eventKey);
-            try {
-              window.localStorage.setItem(storageKey, 'stopped');
-            } catch {
-              // Ignore storage limit errors
-            }
-          } else {
-            autoTriggerRetryAtRef.current[eventKey] = Date.now() + 45_000;
-            showToast(`Telegram auto-alert retrying shortly for ${label}`);
-          }
-        };
-
-        const runAutoTrigger = async () => {
-          try {
-            if (metrics.trigger === 'TP1_HIT') {
-              const securedPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-              const moveSlBe = trade.autoTp1MoveSlBe !== false;
-              const res = await handleUpdateStatusRef.current(
-                trade,
-                'TP1_HIT',
-                undefined,
-                true,
-                {
-                  partialPips: securedPips,
-                  moveSlToBreakeven: moveSlBe,
-                  notes: `TP1 hit near ${metrics.formattedPrice} (+${securedPips} ${metrics.unitSuffix}).`,
-                }
-              );
-              if (res.telegramDelivered) {
-                markPersisted();
-              } else {
-                markRetryOrPause(
-                  Boolean(res.unconfigured),
-                  Boolean(res.telegramRetryable),
-                  `${trade.symbol} TP1`
-                );
-              }
-            } else if (metrics.trigger === 'TP2_HIT') {
-              const totalPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-              const alreadyBanked =
-                typeof trade.partialPips === 'number' &&
-                Number.isFinite(trade.partialPips)
-                  ? Math.abs(trade.partialPips)
-                  : undefined;
-              const runnerPips =
-                alreadyBanked !== undefined
-                  ? Math.max(0, Number((totalPips - alreadyBanked).toFixed(1)))
-                  : totalPips;
-              const res = await handleUpdateStatusRef.current(
-                trade,
-                'CLOSED_WIN',
-                runnerPips,
-                true,
-                {
-                  ...(alreadyBanked !== undefined ? { partialPips: alreadyBanked } : {}),
-                  outcomeHint: 'TP2_HIT',
-                  notes: `TP2 hit near ${metrics.formattedPrice}.`,
-                }
-              );
-              if (res.telegramDelivered) {
-                markPersisted();
-              } else {
-                markRetryOrPause(
-                  Boolean(res.unconfigured),
-                  Boolean(res.telegramRetryable),
-                  `${trade.symbol} TP2`
-                );
-              }
-            } else if (metrics.trigger === 'SL_HIT') {
-              const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
-              const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
-              const isBreakevenAfterTp1 =
-                trade.status === 'TP1_HIT' &&
-                Number.isFinite(entryNum) &&
-                Number.isFinite(slNum) &&
-                Math.abs(entryNum - slNum) <=
-                  Math.max(1e-6, Math.abs(entryNum) * 1e-5);
-
-              if (isBreakevenAfterTp1) {
-                const alreadyBanked =
-                  typeof trade.partialPips === 'number' &&
-                  Number.isFinite(trade.partialPips)
-                    ? Math.abs(trade.partialPips)
-                    : undefined;
-                const res = await handleUpdateStatusRef.current(
-                  trade,
-                  'CLOSED_WIN',
-                  0,
-                  true,
-                  {
-                    ...(alreadyBanked !== undefined ? { partialPips: alreadyBanked } : {}),
-                    outcomeHint: 'BREAKEVEN',
-                    notes: `Remaining position closed at breakeven near ${metrics.formattedPrice} after TP1.`,
-                  }
-                );
-                if (res.telegramDelivered) {
-                  markPersisted();
-                } else {
-                  markRetryOrPause(
-                    Boolean(res.unconfigured),
-                    Boolean(res.telegramRetryable),
-                    `${trade.symbol} SL`
-                  );
-                }
-              } else {
-                const lossPips = -Math.abs(Number(metrics.floatingPips.toFixed(1)));
-                const res = await handleUpdateStatusRef.current(
-                  trade,
-                  'CLOSED_LOSS',
-                  lossPips,
-                  true,
-                  {
-                    notes: `Stop Loss hit near ${metrics.formattedPrice}.`,
-                  }
-                );
-                if (res.telegramDelivered) {
-                  markPersisted();
-                } else {
-                  markRetryOrPause(
-                    Boolean(res.unconfigured),
-                    Boolean(res.telegramRetryable),
-                    `${trade.symbol} SL`
-                  );
-                }
-              }
-            } else if (metrics.trigger === 'PROFIT_TARGET') {
-              const runPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-              const moveSl = Boolean(trade.autoProfitMoveSlBe);
-              const res = await handleUpdateStatusRef.current(
-                trade,
-                'IN_PROFIT',
-                runPips,
-                true,
-                {
-                  moveSlToBreakeven: moveSl,
-                  notes: `Price reached ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
-                }
-              );
-              if (res.telegramDelivered) {
-                markPersisted();
-                showToast(
-                  `Auto-alert dispatched: ${trade.symbol} running +${runPips} ${metrics.unitSuffix}`
-                );
-              } else {
-                markRetryOrPause(
-                  Boolean(res.unconfigured),
-                  Boolean(res.telegramRetryable),
-                  trade.symbol
-                );
-              }
-            } else if (metrics.trigger === 'NEAR_TP1') {
-              const runPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-              const remPips =
-                metrics.distanceToTp1Pips !== null
-                  ? Number(Math.max(0, metrics.distanceToTp1Pips).toFixed(1))
-                  : undefined;
-              const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
-              const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
-              const isAtBreakeven =
-                Number.isFinite(entryNum) &&
-                Number.isFinite(slNum) &&
-                Math.abs(entryNum - slNum) <=
-                  Math.max(1e-6, Math.abs(entryNum) * 1e-5);
-              if (trade.status === 'ACTIVE') {
-                await handleUpdateStatusRef.current(trade, 'IN_PROFIT', runPips, false, {
-                  notes: `Approaching TP1 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
-                });
-              }
-              const dispatchRes = await dispatchTradeAlertResultRef.current(
-                {
-                  ...trade,
-                  notes: `Price is near ${metrics.formattedPrice}.`,
-                },
-                'NEAR_TP1',
-                true,
-                false,
-                isAtBreakeven,
-                trade.telegramTarget ?? 'AUTO',
-                { floatingPips: runPips, nearTpRemainingPips: remPips }
-              );
-              const sent = Boolean(
-                dispatchRes &&
-                  (dispatchRes.telegramStatus === 'sent' ||
-                    dispatchRes.vipTelegramStatus === 'sent')
-              );
-              const unconfigured = Boolean(
-                dispatchRes &&
-                  dispatchRes.telegramStatus === 'not_configured' &&
-                  dispatchRes.vipTelegramStatus !== 'sent' &&
-                  dispatchRes.vipTelegramStatus !== 'failed'
-              );
-              if (sent) {
-                markPersisted();
-                showToast(`Auto-alert dispatched: ${trade.symbol} approaching TP1`);
-              } else {
-                markRetryOrPause(
-                  unconfigured,
-                  Boolean(dispatchRes?.telegramRetryable),
-                  `${trade.symbol} Near TP1`
-                );
-              }
-            } else if (metrics.trigger === 'NEAR_TP2') {
-              const runPips = Number(Math.max(0, metrics.floatingPips).toFixed(1));
-              const remPips =
-                metrics.distanceToTp2Pips !== null
-                  ? Number(Math.max(0, metrics.distanceToTp2Pips).toFixed(1))
-                  : undefined;
-              const entryNum = parseFloat(trade.entryPrice.replace(/,/g, ''));
-              const slNum = parseFloat(trade.stopLoss.replace(/,/g, ''));
-              const isAtBreakeven =
-                Number.isFinite(entryNum) &&
-                Number.isFinite(slNum) &&
-                Math.abs(entryNum - slNum) <=
-                  Math.max(1e-6, Math.abs(entryNum) * 1e-5);
-              if (trade.status === 'ACTIVE') {
-                await handleUpdateStatusRef.current(trade, 'IN_PROFIT', runPips, false, {
-                  notes: `Approaching TP2 near ${metrics.formattedPrice} (+${runPips} ${metrics.unitSuffix}).`,
-                });
-              }
-              const dispatchRes = await dispatchTradeAlertResultRef.current(
-                {
-                  ...trade,
-                  notes: `Price is near ${metrics.formattedPrice}.`,
-                },
-                'NEAR_TP2',
-                true,
-                false,
-                isAtBreakeven,
-                trade.telegramTarget ?? 'AUTO',
-                { floatingPips: runPips, nearTpRemainingPips: remPips }
-              );
-              const sent = Boolean(
-                dispatchRes &&
-                  (dispatchRes.telegramStatus === 'sent' ||
-                    dispatchRes.vipTelegramStatus === 'sent')
-              );
-              const unconfigured = Boolean(
-                dispatchRes &&
-                  dispatchRes.telegramStatus === 'not_configured' &&
-                  dispatchRes.vipTelegramStatus !== 'sent' &&
-                  dispatchRes.vipTelegramStatus !== 'failed'
-              );
-              if (sent) {
-                markPersisted();
-                showToast(`Auto-alert dispatched: ${trade.symbol} approaching TP2`);
-              } else {
-                markRetryOrPause(
-                  unconfigured,
-                  Boolean(dispatchRes?.telegramRetryable),
-                  `${trade.symbol} Near TP2`
-                );
-              }
-            } else if (metrics.trigger === 'LIMIT_FILLED') {
-              const res = await handleUpdateStatusRef.current(
-                trade,
-                'ACTIVE',
-                undefined,
-                true,
-                {
-                  orderType: 'MARKET',
-                  preserveTriggerLocks: true,
-                  notes: `Limit entry filled near ${metrics.formattedPrice}.`,
-                }
-              );
-              if (res.telegramDelivered) {
-                markPersisted();
-                showToast(`Auto-alert dispatched: ${trade.symbol} Limit Entry filled`);
-              } else {
-                markRetryOrPause(
-                  Boolean(res.unconfigured),
-                  Boolean(res.telegramRetryable),
-                  `${trade.symbol} Limit`
-                );
-              }
-            }
-          } finally {
-            inFlightAutoTriggersRef.current.delete(eventKey);
-          }
-        };
-
-        void runAutoTrigger();
-      }
     }
   }, [
     authReady,
@@ -5272,7 +4939,6 @@ export default function App() {
     browserAlertsEnabled,
     alertPreferences,
     pushDeskAlert,
-    showToast,
   ]);
 
   const handleDeleteTrade = async (trade: SharedTrade) => {

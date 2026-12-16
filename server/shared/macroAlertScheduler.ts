@@ -18,6 +18,7 @@ import {
   parseJsonBody,
 } from './http.js';
 import { buildMacroEventAlertMessage } from './macroAlert.js';
+import { runScheduledTradeTriggers } from './tradeTriggerScheduler.js';
 
 const SETTINGS_COLLECTION = 'macroAlertSettings';
 const SETTINGS_ID = 'global';
@@ -999,13 +1000,41 @@ export async function handleMacroAlertRequest(req: Request): Promise<Response> {
     if (!expected || !safeSecretMatches(received, expected)) {
       return jsonResponse(401, { error: 'UNAUTHORIZED_SCHEDULER' });
     }
-    try {
-      return jsonResponse(200, await runScheduledMacroAlerts());
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Macro scheduler failed.';
-      return jsonResponse(500, { error: message });
-    }
+    const [macroResult, tradeResult] = await Promise.allSettled([
+      runScheduledMacroAlerts(),
+      runScheduledTradeTriggers(),
+    ]);
+    const macroAlerts =
+      macroResult.status === 'fulfilled'
+        ? macroResult.value
+        : {
+            ok: false,
+            sent: 0,
+            error:
+              macroResult.reason instanceof Error
+                ? macroResult.reason.message
+                : 'Macro scheduler failed.',
+          };
+    const tradeAlerts =
+      tradeResult.status === 'fulfilled'
+        ? tradeResult.value
+        : {
+            ok: false,
+            sent: 0,
+            error:
+              tradeResult.reason instanceof Error
+                ? tradeResult.reason.message
+                : 'Trade trigger scheduler failed.',
+          };
+    const failed =
+      macroResult.status === 'rejected' ||
+      tradeResult.status === 'rejected' ||
+      !tradeAlerts.ok;
+    return jsonResponse(failed ? 500 : 200, {
+      ok: !failed,
+      macroAlerts,
+      tradeAlerts,
+    });
   }
 
   if (handler !== 'admin') {

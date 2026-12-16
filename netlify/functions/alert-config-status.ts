@@ -4,6 +4,7 @@ import {
   methodNotAllowedResponse,
 } from '../../server/shared/http.ts';
 import { getOwnerAlertConfigStatus } from '../../server/shared/telegram.ts';
+import { getTradeTriggerSchedulerStatus } from '../../server/shared/tradeTriggerScheduler.ts';
 
 export default async function handler(req: Request): Promise<Response> {
   if (req.method !== 'GET') {
@@ -19,7 +20,10 @@ export default async function handler(req: Request): Promise<Response> {
 
   const url = new URL(req.url);
   const forceRefresh = url.searchParams.get('refresh') === '1';
-  const payload = await getOwnerAlertConfigStatus(forceRefresh);
+  const [payload, tradeTriggerScheduler] = await Promise.all([
+    getOwnerAlertConfigStatus(forceRefresh),
+    getTradeTriggerSchedulerStatus(),
+  ]);
 
-  return jsonResponse(200, payload);
+  return jsonResponse(200, { ...payload, tradeTriggerScheduler });
 }

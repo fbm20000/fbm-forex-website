@@ -77,6 +77,7 @@ export interface SharedTrade {
   resultPips?: number;
   partialPips?: number;
   timelineCount?: number;
+  autoTriggerCycle?: number;
   autoTriggerAlerts?: boolean;
   telegramTarget?: TelegramTargetChannel;
   autoProfitAlertEnabled?: boolean;
@@ -349,6 +350,35 @@ export interface TelegramAlertConfigStatus {
   webhookSecretConfigured?: boolean;
   webhookPendingCount?: number;
   webhookLastError?: string | null;
+  tradeTriggerScheduler?: TradeTriggerSchedulerStatus;
+}
+
+export interface TradeTriggerDeliveryStatus {
+  eventId: string;
+  tradeId: string;
+  symbol: string;
+  trigger: string;
+  status: string;
+  attempts: number;
+  retryable: boolean;
+  createdAt: number;
+  lastAttemptAt?: number;
+  retryAt?: number;
+  telegramStatus?: string;
+  vipTelegramStatus?: string;
+  telegramError?: string;
+  vipTelegramError?: string;
+  quoteUpdatedAt?: number;
+}
+
+export interface TradeTriggerSchedulerStatus {
+  lastRunAt?: number;
+  lastError?: string;
+  scannedTrades: number;
+  freshQuotes: number;
+  staleQuotes: number;
+  queuedTriggers: number;
+  deliveries: TradeTriggerDeliveryStatus[];
 }
 
 export interface AlertDispatch {

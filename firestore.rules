@@ -121,6 +121,7 @@ service cloud.firestore {
           'entryPrice', 'stopLoss', 'tp1', 'tp2', 'riskPct', 'status',
           'setupType', 'notes', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
           'likesCount', 'copiedCount', 'resultPips', 'partialPips', 'timelineCount',
+          'autoTriggerCycle',
           'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled', 'autoProfitPips',
           'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled', 'autoNearTpBufferPips',
           'telegramMessageRefs', 'telegramReactionCount', 'telegramReactionSummary',
@@ -151,6 +152,7 @@ service cloud.firestore {
         && (!('resultPips' in data) || (data.resultPips is number && data.resultPips >= -100000 && data.resultPips <= 100000))
         && (!('partialPips' in data) || (data.partialPips is number && data.partialPips >= -100000 && data.partialPips <= 100000))
         && (!('timelineCount' in data) || (data.timelineCount is number && data.timelineCount >= 0 && data.timelineCount <= 500))
+        && (!('autoTriggerCycle' in data) || (data.autoTriggerCycle is number && data.autoTriggerCycle >= 0 && data.autoTriggerCycle <= 1000000000))
         && (!('autoTriggerAlerts' in data) || data.autoTriggerAlerts is bool)
         && (!('telegramTarget' in data) || data.telegramTarget in ['AUTO', 'VIP_ONLY', 'FREE_ONLY', 'BOTH'])
         && (!('autoProfitAlertEnabled' in data) || data.autoProfitAlertEnabled is bool)
@@ -657,6 +659,7 @@ service cloud.firestore {
               'status', 'resultPips', 'partialPips', 'notes', 'entryPrice', 'stopLoss', 'tp1', 'tp2',
               'riskPct', 'setupType', 'orderType', 'snapshotUrl', 'outcomeImageUrl', 'isVip',
               'timelineCount', 'autoTriggerAlerts', 'telegramTarget', 'autoProfitAlertEnabled',
+              'autoTriggerCycle',
               'autoProfitPips', 'autoProfitMoveSlBe', 'autoTp1MoveSlBe', 'autoNearTp1Enabled', 'autoNearTp2Enabled',
               'autoNearTpBufferPips', 'telegramMessageRefs', 'telegramReactionCount',
               'telegramReactionSummary', 'updatedAt'

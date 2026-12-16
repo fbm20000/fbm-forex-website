@@ -1720,6 +1720,8 @@ export interface DispatchPayload {
   targetChannel?: unknown;
   editExistingMessage?: unknown;
   existingMessageRefs?: unknown;
+  schedulerEventId?: unknown;
+  suppressWebPush?: unknown;
   memberUid?: unknown;
   displayName?: unknown;
   email?: unknown;
@@ -3917,9 +3919,16 @@ export async function dispatchOwnerAlerts(options: {
     }
   }
 
-  const webPushResult = await sendPublicWebPush(
-    buildPublicWebPushEvent(body, baseSiteUrl)
-  ).finally(() => originalMessageRefsPersistence);
+  const webPushResult =
+    body.suppressWebPush === true
+      ? await originalMessageRefsPersistence.then(() => ({
+          status: 'skipped' as const,
+          sentCount: 0,
+          failedCount: 0,
+        }))
+      : await sendPublicWebPush(
+          buildPublicWebPushEvent(body, baseSiteUrl)
+        ).finally(() => originalMessageRefsPersistence);
 
   const telegramRetryable =
     isTradeUpdateReply &&

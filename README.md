@@ -138,6 +138,33 @@ The existing Apps Script project is external to this repository; no Cloud
 Scheduler job or new Apps Script project is required. Its trigger handler must
 call the endpoint above with the shared secret.
 
+## Automatic Trade Trigger Alerts
+
+The same authenticated one-minute Apps Script call to
+`/api/dispatch-alerts?macro=run` also checks active shared trades and dispatches
+enabled trade alerts. The **Automatic Macro Alerts** toggle only controls macro
+release messages; trade alerts use each trade's auto-alert settings and continue
+to be checked independently.
+
+The scheduler reads VIP entry, stop, and target levels from `vipPayloads`, so
+VIP triggers use the private levels rather than the public preview. It ignores
+missing or stale quotes (older than 90 seconds). Owner Studio shows the last
+scheduler check, quote freshness counts, queued triggers, and recent per-channel
+delivery results.
+
+No additional environment variables or scheduler are needed. The existing
+`MACRO_SCHEDULER_SECRET`, Telegram channel configuration, and Firebase Admin
+service account are reused. The service account needs read/write access to
+`sharedTrades`, `vipPayloads`, `tradeAlertDeliveries`,
+`tradeTriggerScheduler`, and shared-trade timeline subcollections. Delivery
+records are retained for 30 days. Only confirmed-safe failures are retried
+(up to five attempts within 20 minutes); partial sends and uncertain outcomes
+are recorded for review and are not retried automatically to avoid duplicate
+channel posts.
+
+Changes to `autoTriggerCycle` in `firestore.rules` must be published through
+Firebase Console separately from the Vercel deployment.
+
 ## VIP Renewal Requests
 
 Members whose VIP status is expired or revoked can submit a renewal request from
