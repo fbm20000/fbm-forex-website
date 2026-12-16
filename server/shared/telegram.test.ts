@@ -66,6 +66,21 @@ test('formats market and limit new trade signals cleanly in FBM Forex style', ()
   assert.match(limit.plainText, /SELL Limit — EUR\/USD \(4H\)/);
   assert.match(limit.plainText, /Limit Entry: 1\.09200/);
   assert.doesNotMatch(limit.htmlText, /🎯/);
+
+  const singleTarget = buildFormattedTradeAlert({
+    symbol: 'EUR/USD',
+    side: 'BUY',
+    orderType: 'MARKET',
+    timeframe: '1H',
+    status: 'ACTIVE',
+    eventKind: 'NEW_TRADE',
+    entryPrice: '1.09200',
+    stopLoss: '1.08900',
+    tp1: '1.09800',
+  });
+  assert.match(singleTarget.plainText, /TP: 1\.09800/);
+  assert.doesNotMatch(singleTarget.plainText, /TP1:/);
+  assert.match(singleTarget.htmlText, /<b>TP:<\/b>/);
 });
 
 test('formats running, approaching, TP1, TP2, SL, breakeven, manual close, limit fill, update, and reopen alerts clearly', () => {

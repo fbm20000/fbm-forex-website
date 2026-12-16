@@ -617,7 +617,8 @@ export async function getVerifiedVipMember(
 }
 
 export async function beginVipMembershipRevocation(
-  firebaseUid: string
+  firebaseUid: string,
+  finalStatus: 'REVOKED' | 'EXPIRED' = 'REVOKED'
 ): Promise<VipRevocationTarget> {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(firebaseUid)) {
     throw new TelegramAccountLinkError('Invalid website account.', 400);
@@ -637,6 +638,41 @@ export async function beginVipMembershipRevocation(
     }
 
     const record = vipDoc.data() ?? {};
+    const rawRemovalUpdatedAt = record.telegramRemovalUpdatedAt;
+    const removalUpdatedAtMs =
+      rawRemovalUpdatedAt &&
+      typeof rawRemovalUpdatedAt === 'object' &&
+      'toMillis' in rawRemovalUpdatedAt &&
+      typeof rawRemovalUpdatedAt.toMillis === 'function'
+        ? rawRemovalUpdatedAt.toMillis()
+        : typeof rawRemovalUpdatedAt === 'number'
+        ? rawRemovalUpdatedAt
+        : 0;
+    const removalStatus =
+      record.telegramRemovalStatus === 'PENDING' ||
+      record.telegramRemovalStatus === 'REMOVED' ||
+      record.telegramRemovalStatus === 'FAILED'
+        ? record.telegramRemovalStatus
+        : undefined;
+    const previousNotificationSent = record.telegramNotificationSent === true;
+    const inviteRevoked = record.telegramInviteRevoked === true;
+    const joinRequestCleared = record.telegramJoinRequestCleared === true;
+    const alreadyProcessed =
+      (removalStatus === 'PENDING' &&
+        Date.now() - removalUpdatedAtMs < 120_000) ||
+      (removalStatus === 'REMOVED' &&
+        previousNotificationSent &&
+        inviteRevoked);
+    if (alreadyProcessed) {
+      return {
+        alreadyProcessed: true,
+        removalStatus,
+        previousNotificationSent,
+        inviteRevoked,
+        joinRequestCleared,
+      };
+    }
+
     const memberTelegramId =
       typeof record.telegramUserId === 'string'
         ? record.telegramUserId
@@ -657,18 +693,19 @@ export async function beginVipMembershipRevocation(
         : undefined;
 
     transaction.update(vipRef, {
-      status: 'REVOKED',
+      status: finalStatus,
       telegramRemovalStatus: 'PENDING',
       telegramRemovalError: FieldValue.delete(),
       telegramInviteRevoked: !inviteLink,
       telegramJoinRequestCleared: false,
+      telegramRemovalUpdatedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
 
     return {
       telegramUserId: verifiedTelegramUserId,
       inviteLink,
-      previousNotificationSent: record.telegramNotificationSent === true,
+      previousNotificationSent,
     };
   });
 }

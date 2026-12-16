@@ -4348,8 +4348,6 @@ export default function App() {
           ? nextNearBuffer
           : trade.autoNearTpBufferPips ?? deleteField(),
     };
-    const nextAutoTriggerCycle = (trade.autoTriggerCycle ?? 0) + 1;
-
     const nextStatus: TradeStatus = updates.resetToActive ? 'ACTIVE' : trade.status;
     const statusResetFields = updates.resetToActive
       ? {
@@ -4411,7 +4409,6 @@ export default function App() {
           outcomeImageUrl: deleteField(),
           isVip: true,
           timelineCount: nextCount,
-          autoTriggerCycle: nextAutoTriggerCycle,
           ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
@@ -4447,7 +4444,6 @@ export default function App() {
             : deleteField(),
           isVip: false,
           timelineCount: nextCount,
-          autoTriggerCycle: nextAutoTriggerCycle,
           ...statusResetFields,
           ...autoAlertUpdateFields,
           updatedAt: serverTimestamp(),
@@ -4600,9 +4596,6 @@ export default function App() {
       const batch = writeBatch(db);
       batch.update(doc(db, 'sharedTrades', trade.id), {
         status,
-        ...(status === 'ACTIVE' && !options?.preserveTriggerLocks
-          ? { autoTriggerCycle: (trade.autoTriggerCycle ?? 0) + 1 }
-          : {}),
         ...(options?.orderType ? { orderType: options.orderType } : {}),
         resultPips: safeResultPips !== undefined ? safeResultPips : deleteField(),
         partialPips: nextPartialPips !== undefined ? nextPartialPips : deleteField(),
@@ -5543,7 +5536,13 @@ export default function App() {
         (m.status === 'APPROVED' || m.status === 'EXPIRED') &&
         typeof m.expiresAtMs === 'number' &&
         m.expiresAtMs > 0 &&
-        nowMs >= m.expiresAtMs
+        nowMs >= m.expiresAtMs &&
+        !(
+          m.status === 'EXPIRED' &&
+          m.telegramRemovalStatus === 'REMOVED' &&
+          m.telegramNotificationSent === true &&
+          m.telegramInviteRevoked === true
+        )
     );
     if (expiredMembers.length === 0) return;
 

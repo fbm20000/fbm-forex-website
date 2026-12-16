@@ -47,6 +47,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
   const riskPct = input.riskPct || 'Off';
   const tp1 = (input.tp1 || '').trim();
   const tp2 = (input.tp2 || '').trim();
+  const tp1Label = tp2 ? 'TP1' : 'TP';
   const notes = (input.notes || '').trim();
   const hasPartial =
     typeof input.partialPips === 'number' &&
@@ -330,7 +331,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       const htmlDetails = [
         `• <b>${entryLabel}:</b> <code>${escapeTelegramHtml(input.entryPrice)}</code>`,
         `• <b>Stop Loss:</b> <code>${escapeTelegramHtml(input.stopLoss)}</code>`,
-        tp1 ? `• <b>TP1:</b> <code>${escapeTelegramHtml(tp1)}</code>` : '',
+        tp1 ? `• <b>${tp1Label}:</b> <code>${escapeTelegramHtml(tp1)}</code>` : '',
         tp2 ? `• <b>TP2:</b> <code>${escapeTelegramHtml(tp2)}</code>` : '',
         hasRisk ? `• <b>Risk:</b> ${escapeTelegramHtml(riskPct)}` : '',
         pipsStr ? `• <b>Result:</b> <b>${escapeTelegramHtml(pipsStr)}</b>` : '',
@@ -341,7 +342,7 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       const plainDetails = [
         `${entryLabel}: ${input.entryPrice}`,
         `Stop Loss: ${input.stopLoss}`,
-        tp1 ? `TP1: ${tp1}` : '',
+        tp1 ? `${tp1Label}: ${tp1}` : '',
         tp2 ? `TP2: ${tp2}` : '',
         hasRisk ? `Risk: ${riskPct}` : '',
         pipsStr ? `Result: ${pipsStr}` : '',

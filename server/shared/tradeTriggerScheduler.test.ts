@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildTradeTriggerPlan,
   resolveTradeTriggerDeliveryOutcome,
+  triggerEventId,
   type TriggerTrade,
 } from './tradeTriggerScheduler.js';
 
@@ -100,6 +101,20 @@ test('evaluates VIP trades using their server-loaded private levels', () => {
   const stopped = buildTradeTriggerPlan(vipTrade, 1.0899);
   assert.equal(stopped?.trigger, 'SL_HIT');
   assert.equal(stopped?.status, 'CLOSED_LOSS');
+});
+
+test('changed trade levels create a new idempotent trigger event without requiring edit counters', () => {
+  const plan = buildTradeTriggerPlan(trade, 1.0899);
+  assert.ok(plan);
+  const editedTrade = { ...trade, stopLoss: '1.09500', autoTriggerCycle: 0 };
+  assert.notEqual(
+    triggerEventId(trade, plan),
+    triggerEventId(editedTrade, plan)
+  );
+  assert.equal(
+    triggerEventId(trade, plan),
+    triggerEventId({ ...trade }, plan)
+  );
 });
 
 test('retries only explicit safe failures and records partial and uncertain delivery', () => {

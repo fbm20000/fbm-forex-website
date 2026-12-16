@@ -1193,6 +1193,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   };
 
   const submitTradeEdit = async (trade: SharedTrade) => {
+    setTradeUploadErr(null);
     const cleanTp1 = tradeForm.tp1.trim().slice(0, 24);
     const cleanTp2 = tradeForm.tp2.trim().slice(0, 24);
     if (
@@ -1231,38 +1232,45 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         ? Number(parsedBuffer.toFixed(1))
         : undefined;
 
-    await onUpdateTradeDetails(trade, {
-      orderType: tradeForm.orderType,
-      setupType: tradeForm.setupType,
-      entryPrice: tradeForm.entryPrice.trim().slice(0, 24),
-      stopLoss: tradeForm.stopLoss.trim().slice(0, 24),
-      ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
-      ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
-      riskPct: (tradeForm.riskPct.trim() || 'Off').slice(0, 16),
-      notes: tradeForm.notes.trim().slice(0, 1000),
-      snapshotUrl: (
-        isDefaultSignalImageUrl(cleanSnap)
-          ? getDefaultSignalImage(trade.side, trade.symbol, tradeForm.orderType)
-          : cleanSnap
-      ).slice(0, 500),
-      outcomeImageUrl: cleanOutcome ? cleanOutcome.slice(0, 500) : undefined,
-      isVip: tradeForm.isVip,
-      telegramTarget: tradeForm.telegramTarget,
-      autoTriggerAlerts: tradeForm.autoTriggerAlerts,
-      autoProfitAlertEnabled: Boolean(cleanProfitPips),
-      ...(cleanProfitPips !== undefined ? { autoProfitPips: cleanProfitPips } : {}),
-      autoProfitMoveSlBe: Boolean(cleanProfitPips && tradeForm.autoProfitMoveSlBe),
-      autoTp1MoveSlBe: tradeForm.autoTp1MoveSlBe,
-      autoNearTp1Enabled: Boolean(cleanTp1 && tradeForm.autoNearTp1Enabled),
-      autoNearTp2Enabled: Boolean(cleanTp2 && tradeForm.autoNearTp2Enabled),
-      ...(cleanNearBuffer !== undefined
-        ? { autoNearTpBufferPips: cleanNearBuffer }
-        : {}),
-      notifyTelegram: tradeForm.notifyTelegram,
-      includeLinks: tradeForm.includeLinks,
-      editExistingTelegram: tradeForm.editExistingTelegram,
-      resetToActive: tradeForm.resetToActive,
-    });
+    try {
+      await onUpdateTradeDetails(trade, {
+        orderType: tradeForm.orderType,
+        setupType: tradeForm.setupType,
+        entryPrice: tradeForm.entryPrice.trim().slice(0, 24),
+        stopLoss: tradeForm.stopLoss.trim().slice(0, 24),
+        ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
+        ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
+        riskPct: (tradeForm.riskPct.trim() || 'Off').slice(0, 16),
+        notes: tradeForm.notes.trim().slice(0, 1000),
+        snapshotUrl: (
+          isDefaultSignalImageUrl(cleanSnap)
+            ? getDefaultSignalImage(trade.side, trade.symbol, tradeForm.orderType)
+            : cleanSnap
+        ).slice(0, 500),
+        outcomeImageUrl: cleanOutcome ? cleanOutcome.slice(0, 500) : undefined,
+        isVip: tradeForm.isVip,
+        telegramTarget: tradeForm.telegramTarget,
+        autoTriggerAlerts: tradeForm.autoTriggerAlerts,
+        autoProfitAlertEnabled: Boolean(cleanProfitPips),
+        ...(cleanProfitPips !== undefined ? { autoProfitPips: cleanProfitPips } : {}),
+        autoProfitMoveSlBe: Boolean(cleanProfitPips && tradeForm.autoProfitMoveSlBe),
+        autoTp1MoveSlBe: tradeForm.autoTp1MoveSlBe,
+        autoNearTp1Enabled: Boolean(cleanTp1 && tradeForm.autoNearTp1Enabled),
+        autoNearTp2Enabled: Boolean(cleanTp2 && tradeForm.autoNearTp2Enabled),
+        ...(cleanNearBuffer !== undefined
+          ? { autoNearTpBufferPips: cleanNearBuffer }
+          : {}),
+        notifyTelegram: tradeForm.notifyTelegram,
+        includeLinks: tradeForm.includeLinks,
+        editExistingTelegram: tradeForm.editExistingTelegram,
+        resetToActive: tradeForm.resetToActive,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unknown Firestore error';
+      setTradeUploadErr(`Trade update failed. ${message.slice(0, 350)}`);
+      return;
+    }
     setEditingTradeId(null);
   };
 

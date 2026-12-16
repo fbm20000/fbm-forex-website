@@ -331,9 +331,25 @@ function isAutoTriggerConfigured(trade: TriggerTrade): boolean {
   );
 }
 
-function triggerEventId(trade: TriggerTrade, plan: TradeTriggerPlan): string {
+export function triggerEventId(
+  trade: TriggerTrade,
+  plan: TradeTriggerPlan
+): string {
   return createHash('sha256')
-    .update(`${trade.id}:${trade.autoTriggerCycle}:${plan.trigger}`)
+    .update(
+      JSON.stringify({
+        id: trade.id,
+        cycle: trade.autoTriggerCycle,
+        trigger: plan.trigger,
+        symbol: trade.symbol,
+        side: trade.side,
+        orderType: trade.orderType,
+        entryPrice: trade.entryPrice,
+        stopLoss: trade.stopLoss,
+        tp1: trade.tp1,
+        tp2: trade.tp2,
+      })
+    )
     .digest('hex')
     .slice(0, 40);
 }

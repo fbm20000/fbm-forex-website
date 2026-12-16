@@ -1736,7 +1736,8 @@ export interface DispatchPayload {
 }
 
 function createVipRevocationTelegramClient(
-  token: string
+  token: string,
+  isExpired: boolean
 ): VipRevocationTelegramClient {
   const tgBase = `https://api.telegram.org/bot${encodeURIComponent(token)}`;
 
@@ -1785,7 +1786,9 @@ function createVipRevocationTelegramClient(
     sendRemovalNotification: (userId) =>
       call('sendMessage', {
         chat_id: userId,
-        text: '🔒 <b>FBM FOREX — VIP ACCESS REVOKED</b>\n\nYour VIP membership access to the VIP Telegram channel and website VIP setups has been removed by the owner.',
+        text: isExpired
+          ? '⏳ <b>FBM FOREX — VIP ACCESS EXPIRED</b>\n\nYour VIP subscription period has ended and your access to the VIP Telegram channel and website VIP setups has been removed.'
+          : '🔒 <b>FBM FOREX — VIP ACCESS REVOKED</b>\n\nYour VIP membership access to the VIP Telegram channel and website VIP setups has been removed by the owner.',
         parse_mode: 'HTML',
       }),
   };
@@ -3081,7 +3084,7 @@ export async function dispatchOwnerAlerts(options: {
   let vipRevocationResult: VipRevocationResult | undefined;
   let websiteRevoked = false;
 
-  if (alertType === 'VIP_REVOKE') {
+  if (alertType === 'VIP_REVOKE' || alertType === 'VIP_EXPIRED') {
     const memberUid = cleanStr(body.memberUid, 128);
     if (!memberUid) {
       return {
@@ -3101,10 +3104,19 @@ export async function dispatchOwnerAlerts(options: {
         memberUid,
         vipNumericChatId || tgVipChatId || undefined,
         {
-          revokeWebsiteAccess: beginVipMembershipRevocation,
+          revokeWebsiteAccess: (uid) =>
+            beginVipMembershipRevocation(
+              uid,
+              alertType === 'VIP_EXPIRED' ? 'EXPIRED' : 'REVOKED'
+            ),
           saveTelegramOutcome: saveVipMembershipRevocationOutcome,
         },
-        tgToken ? createVipRevocationTelegramClient(tgToken) : undefined
+        tgToken
+          ? createVipRevocationTelegramClient(
+              tgToken,
+              alertType === 'VIP_EXPIRED'
+            )
+          : undefined
       );
       websiteRevoked = vipRevocationResult.websiteRevoked;
       telegramKicked = vipRevocationResult.telegramRemoved;
@@ -3114,7 +3126,10 @@ export async function dispatchOwnerAlerts(options: {
       vipTelegramError =
         vipRevocationResult.telegramRemovalError ||
         vipRevocationResult.resultPersistenceError;
-      upsertVipRegistryEntry({ uid: memberUid, status: 'REVOKED' });
+      upsertVipRegistryEntry({
+        uid: memberUid,
+        status: alertType === 'VIP_EXPIRED' ? 'EXPIRED' : 'REVOKED',
+      });
     } catch (err) {
       const status =
         err instanceof TelegramAccountLinkError ? err.statusCode : 503;
@@ -3136,7 +3151,7 @@ export async function dispatchOwnerAlerts(options: {
 
   if (
     tgToken &&
-    (alertType === 'VIP_APPROVED' || alertType === 'VIP_EXPIRED')
+    alertType === 'VIP_APPROVED'
   ) {
     if (!tgVipChatId) {
       telegramStatus = tgChatId ? 'skipped' : 'not_configured';
@@ -3497,102 +3512,6 @@ export async function dispatchOwnerAlerts(options: {
             welcomeDmSentAt: telegramWelcomeDmSent ? Date.now() : undefined,
           });
         }
-      } else {
-        // VIP_EXPIRED: Kick/decline member from Telegram VIP channel & revoke invite link
-        if (numericTgUid) {
-          if (body.declineJoinRequest === true) {
-            await fetch(`${tgBase}/declineChatJoinRequest`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: resolvedVipChatId,
-                user_id: numericTgUid,
-              }),
-              signal: AbortSignal.timeout(4500),
-            }).catch(() => null);
-          }
-
-          try {
-            const banRes = await fetch(`${tgBase}/banChatMember`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: resolvedVipChatId,
-                user_id: numericTgUid,
-              }),
-              signal: AbortSignal.timeout(4500),
-            });
-            const banJson = (await banRes.json().catch(() => ({}))) as {
-              ok?: boolean;
-              description?: string;
-            };
-            if (banRes.ok && banJson.ok) {
-              telegramKicked = true;
-            } else {
-              vipTelegramError = String(
-                banJson.description || `banChatMember HTTP ${banRes.status}`
-              ).slice(0, 180);
-            }
-          } catch (err) {
-            vipTelegramError =
-              err instanceof Error
-                ? err.message.slice(0, 180)
-                : 'Network error removing member from VIP channel';
-          }
-
-          if (targetDmChatId) {
-            const dmText =
-              alertType === 'VIP_EXPIRED'
-                ? `⏳ <b>FBM FOREX — VIP ACCESS EXPIRED</b>\n\nYour VIP subscription period has ended and your access to the VIP Telegram channel and website VIP setups has been removed.${
-                    tradesUrl.startsWith('https://')
-                      ? `\n\nVisit ${escapeHtml(tradesUrl)} to renew your VIP membership anytime.`
-                      : ''
-                  }`
-                : `🔒 <b>FBM FOREX — VIP ACCESS REVOKED</b>\n\nYour VIP membership access to the VIP Telegram channel and website VIP setups has been removed by the owner.`;
-            await fetch(`${tgBase}/sendMessage`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: targetDmChatId,
-                text: dmText,
-                parse_mode: 'HTML',
-              }),
-              signal: AbortSignal.timeout(4500),
-            }).catch(() => null);
-          }
-        } else {
-          vipTelegramError =
-            'Telegram User ID not linked yet — member must join via the bot invite link (or paste their numeric TG User ID in Edit TG).';
-        }
-
-        if (existingInviteLink && existingInviteLink.startsWith('https://t.me/')) {
-          await fetch(`${tgBase}/revokeChatInviteLink`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: resolvedVipChatId,
-              invite_link: existingInviteLink,
-            }),
-            signal: AbortSignal.timeout(4500),
-          }).catch(() => null);
-        }
-
-        if (memberUid) {
-          upsertVipRegistryEntry({
-            uid: memberUid,
-            displayName: memberDisplayName,
-            username: cleanHandle || undefined,
-            userId: numericTgUid ?? undefined,
-            status: alertType === 'VIP_EXPIRED' ? 'EXPIRED' : 'REVOKED',
-          });
-        }
-
-        telegramStatus = tgChatId ? 'skipped' : 'not_configured';
-        vipTelegramStatus = telegramKicked
-          ? 'sent'
-          : numericTgUid
-          ? 'failed'
-          : 'skipped';
       }
     }
   }
@@ -3963,7 +3882,7 @@ export async function dispatchOwnerAlerts(options: {
       ...(generatedVipInviteLink ? { telegramInviteLink: generatedVipInviteLink } : {}),
       ...(telegramWelcomeDmSent ? { telegramWelcomeDmSent: true } : {}),
       ...(telegramKicked ? { telegramKicked: true } : {}),
-      ...(alertType === 'VIP_REVOKE'
+      ...(alertType === 'VIP_REVOKE' || alertType === 'VIP_EXPIRED'
         ? {
             websiteRevoked,
             telegramRemoved: vipRevocationResult?.telegramRemoved ?? false,

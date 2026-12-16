@@ -165,6 +165,26 @@ test('does not repeat a successful Telegram notification during a cleanup retry'
 
   await revokeVipMembership('vip-user', '-100123', store, telegram);
   await revokeVipMembership('vip-user', '-100123', store, telegram);
-
   assert.equal(notificationCalls, 1);
+});
+
+test('does not repeat Telegram operations while an expiration removal is in progress', async () => {
+  const store = createStore({
+    alreadyProcessed: true,
+    removalStatus: 'PENDING',
+    inviteRevoked: false,
+  });
+  let telegramCalls = 0;
+  const telegram = createTelegramClient({
+    async getBot() {
+      telegramCalls += 1;
+      return success({ id: 777 });
+    },
+  });
+
+  const result = await revokeVipMembership('vip-user', '-100123', store, telegram);
+
+  assert.equal(result.telegramRemovalStatus, 'PENDING');
+  assert.equal(result.telegramRemoved, false);
+  assert.equal(telegramCalls, 0);
 });

@@ -2,6 +2,10 @@ export interface VipRevocationTarget {
   telegramUserId?: string;
   inviteLink?: string;
   previousNotificationSent?: boolean;
+  alreadyProcessed?: boolean;
+  removalStatus?: VipTelegramRemovalStatus;
+  inviteRevoked?: boolean;
+  joinRequestCleared?: boolean;
 }
 
 export type VipTelegramRemovalStatus = 'PENDING' | 'REMOVED' | 'FAILED';
@@ -85,6 +89,21 @@ export async function revokeVipMembership(
   telegram: VipRevocationTelegramClient | undefined
 ): Promise<VipRevocationResult> {
   const target = await store.revokeWebsiteAccess(uid);
+  if (target.alreadyProcessed) {
+    const pending = target.removalStatus === 'PENDING';
+    return {
+      websiteRevoked: true,
+      telegramRemoved: target.removalStatus === 'REMOVED',
+      telegramRemovalStatus: target.removalStatus ?? 'PENDING',
+      ...(pending
+        ? { telegramRemovalError: 'Telegram removal is already in progress.' }
+        : {}),
+      telegramInviteRevoked: target.inviteRevoked === true,
+      telegramJoinRequestCleared: target.joinRequestCleared === true,
+      notificationSent: target.previousNotificationSent === true,
+      resultSaved: true,
+    };
+  }
   const errors: string[] = [];
   const rawTelegramUserId = target.telegramUserId;
   const parsedTelegramUserId =
