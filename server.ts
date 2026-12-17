@@ -25,6 +25,7 @@ import {
 } from './server/shared/telegram.ts';
 import { handleMacroAlertRequest } from './server/shared/macroAlertScheduler.ts';
 import { getTradeTriggerSchedulerStatus } from './server/shared/tradeTriggerScheduler.ts';
+import { getTradeTriggerWatchdogStatus } from './server/shared/tradeTriggerWatchdog.ts';
 import { getRegisteredUserCount } from './server/shared/registeredUsers.ts';
 import { getFirebaseAdminFirestore } from './server/shared/firebaseAdmin.ts';
 import {
@@ -897,9 +898,10 @@ async function startServer(): Promise<void> {
       return;
     }
     const forceRefresh = req.query.refresh === '1';
-    const [payload, tradeTriggerScheduler] = await Promise.all([
+    const [payload, tradeTriggerScheduler, tradeTriggerWatchdog] = await Promise.all([
       getOwnerAlertConfigStatus(forceRefresh),
       getTradeTriggerSchedulerStatus(),
+      getTradeTriggerWatchdogStatus(),
     ]);
     let firestoreAdminConnected = false;
     let firestoreAdminError: string | null = null;
@@ -919,6 +921,7 @@ async function startServer(): Promise<void> {
     res.json({
       ...payload,
       tradeTriggerScheduler,
+      tradeTriggerWatchdog,
       firestoreAdminConnected,
       firestoreAdminError,
       webPushConfigured: getWebPushPublicConfig().configured,

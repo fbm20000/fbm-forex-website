@@ -351,6 +351,7 @@ export interface TelegramAlertConfigStatus {
   webhookPendingCount?: number;
   webhookLastError?: string | null;
   tradeTriggerScheduler?: TradeTriggerSchedulerStatus;
+  tradeTriggerWatchdog?: TradeTriggerWatchdogStatus;
 }
 
 export interface TradeTriggerDeliveryStatus {
@@ -379,6 +380,18 @@ export interface TradeTriggerSchedulerStatus {
   staleQuotes: number;
   queuedTriggers: number;
   deliveries: TradeTriggerDeliveryStatus[];
+}
+
+export interface TradeTriggerWatchdogStatus {
+  lastCheckedAt?: number;
+  currentIssues: string[];
+  consecutiveSchedulerFailures: number;
+  consecutiveQuoteFailures: number;
+  recentDeliveryFailures: number;
+  lastNotificationAt?: number;
+  notificationStatus?: 'SENDING' | 'SENT' | 'FAILED' | 'UNKNOWN';
+  notificationError?: string;
+  notificationRetryAt?: number;
 }
 
 export interface AlertDispatch {

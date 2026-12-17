@@ -32,6 +32,67 @@ const MAX_RETRY_AGE_MS = 20 * 60_000;
 const DELIVERY_LEASE_MS = 2 * 60_000;
 const RETRY_DELAYS_MS = [30_000, 90_000, 180_000, 300_000];
 const DELIVERY_RETENTION_MS = 30 * 24 * 60 * 60_000;
+const DELIVERY_FAILURE_WINDOW_MS = 10 * 60_000;
+const DELIVERY_FAILURE_FUTURE_GRACE_MS = 60_000;
+const DELIVERY_FAILURE_STATUSES = [
+  'PENDING',
+  'FAILED',
+  'PARTIAL',
+  'UNKNOWN',
+  'BLOCKED',
+] as const;
+
+export interface RecentTradeTriggerDeliveryFailureQueryBounds {
+  statuses: typeof DELIVERY_FAILURE_STATUSES;
+  lastAttemptAtFrom: number;
+  lastAttemptAtThrough: number;
+}
+
+export function getRecentTradeTriggerDeliveryFailureQueryBounds(
+  now: number
+): RecentTradeTriggerDeliveryFailureQueryBounds {
+  return {
+    statuses: DELIVERY_FAILURE_STATUSES,
+    lastAttemptAtFrom: now - DELIVERY_FAILURE_WINDOW_MS,
+    lastAttemptAtThrough: now + DELIVERY_FAILURE_FUTURE_GRACE_MS,
+  };
+}
+
+export function countRecentTradeTriggerDeliveryFailures(
+  deliveries: Pick<
+    TradeTriggerDeliveryStatus,
+    'eventId' | 'status' | 'lastAttemptAt'
+  >[],
+  now: number
+): number {
+  const bounds = getRecentTradeTriggerDeliveryFailureQueryBounds(now);
+  const statuses = new Set<string>(bounds.statuses);
+  return new Set(
+    deliveries
+      .filter(
+        (delivery) =>
+          statuses.has(delivery.status) &&
+          typeof delivery.lastAttemptAt === 'number' &&
+          delivery.lastAttemptAt >= bounds.lastAttemptAtFrom &&
+          delivery.lastAttemptAt <= bounds.lastAttemptAtThrough
+      )
+      .map((delivery) => delivery.eventId)
+  ).size;
+}
+
+export async function getRecentTradeTriggerDeliveryFailureCount(
+  now = Date.now()
+): Promise<number> {
+  const bounds = getRecentTradeTriggerDeliveryFailureQueryBounds(now);
+  const snapshot = await getFirebaseAdminFirestore()
+    .collection(DELIVERIES)
+    .where('status', 'in', [...bounds.statuses])
+    .where('lastAttemptAt', '>=', bounds.lastAttemptAtFrom)
+    .where('lastAttemptAt', '<=', bounds.lastAttemptAtThrough)
+    .count()
+    .get();
+  return snapshot.data().count;
+}
 
 type TradeTrigger =
   | 'SL_HIT'

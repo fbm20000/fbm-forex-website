@@ -685,6 +685,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     emailError?: string;
   } | null>(null);
   const tradeTriggerScheduler = alertConfigStatus?.tradeTriggerScheduler;
+  const tradeTriggerWatchdog = alertConfigStatus?.tradeTriggerWatchdog;
 
   // Draft composer / editor state
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
@@ -5886,6 +5887,42 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                     {tradeTriggerScheduler.staleQuotes} stale or missing quotes ·{' '}
                     {tradeTriggerScheduler.queuedTriggers} triggers queued last run
                   </div>
+                  {tradeTriggerWatchdog && (
+                    <div className="border-t border-[#18202C] pt-2 text-[11px] text-[#9BA7B8]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[#C5D0DF]">
+                          Telegram trade-alert watchdog
+                        </span>
+                        <span
+                          className={
+                            tradeTriggerWatchdog.currentIssues.length > 0 ||
+                            !tradeTriggerWatchdog.lastCheckedAt ||
+                            nowMs - tradeTriggerWatchdog.lastCheckedAt > 180_000 ||
+                            tradeTriggerWatchdog.notificationStatus === 'FAILED' ||
+                            tradeTriggerWatchdog.notificationStatus === 'UNKNOWN'
+                              ? 'font-mono text-[#F59E0B]'
+                              : 'font-mono text-[#10B981]'
+                          }
+                        >
+                          {tradeTriggerWatchdog.lastCheckedAt
+                            ? `Last probe ${Math.max(0, Math.floor((nowMs - tradeTriggerWatchdog.lastCheckedAt) / 1000))}s ago`
+                            : 'Waiting for first watchdog check'}
+                        </span>
+                      </div>
+                      <div className="mt-1">
+                        {tradeTriggerWatchdog.currentIssues.length > 0
+                          ? `Issues: ${tradeTriggerWatchdog.currentIssues.join(', ')}`
+                          : 'No current scheduler issues'}
+                        {' · '}
+                        Telegram: {tradeTriggerWatchdog.notificationStatus ?? 'not sent'}
+                      </div>
+                      {tradeTriggerWatchdog.notificationError && (
+                        <div className="mt-1 text-[#EF4444]">
+                          Telegram notification: {tradeTriggerWatchdog.notificationError}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {tradeTriggerScheduler.lastError && (
                     <div className="text-[11px] text-[#EF4444]">
                       Scheduler error: {tradeTriggerScheduler.lastError}

@@ -4,6 +4,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { initializeApp, getApps, cert, applicationDefault } from 'firebase-admin/app';
 import { getFirestore, Firestore, Transaction, FieldValue } from 'firebase-admin/firestore';
+import { getAuth } from 'firebase-admin/auth';
 import { parseTelegramTradeOriginalMessageRef, TelegramTradeOriginalMessageRef } from './telegramTradeReplies.js';
 import type { TelegramLinkedAccount } from '../../src/types/trading.js';
 import {
@@ -215,6 +216,10 @@ export function getFirebaseAdminFirestore(): Firestore {
   const app = getFirebaseAdminApp();
   cachedFirestore = getFirestore(app, FIREBASE_DATABASE_ID);
   return cachedFirestore;
+}
+
+export function getFirebaseAdminAuth() {
+  return getAuth(getFirebaseAdminApp());
 }
 
 export async function getFirebaseAdminAccessToken(): Promise<string> {

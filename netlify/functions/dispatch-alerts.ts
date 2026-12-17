@@ -8,8 +8,13 @@ import {
   dispatchOwnerAlerts,
   type DispatchPayload,
 } from '../../server/shared/telegram.ts';
+import { handleMacroAlertRequest } from '../../server/shared/macroAlertScheduler.ts';
 
 export default async function handler(req: Request): Promise<Response> {
+  if (new URL(req.url).searchParams.has('macro')) {
+    return handleMacroAlertRequest(req);
+  }
+
   if (req.method !== 'POST') {
     return methodNotAllowedResponse(['POST']);
   }

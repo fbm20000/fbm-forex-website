@@ -124,6 +124,39 @@ function dispatchMacroAlerts() {
 }
 ```
 
+The trade watchdog uses a separate one-minute trigger. Add
+`TRADE_WATCHDOG_ENDPOINT` with the full URL
+`https://<your-domain>/api/dispatch-alerts?macro=watchdog`, then create another
+time-driven trigger for:
+
+```js
+function dispatchTradeAlertWatchdog() {
+  const properties = PropertiesService.getScriptProperties();
+  const response = UrlFetchApp.fetch(
+    properties.getProperty('TRADE_WATCHDOG_ENDPOINT'),
+    {
+      method: 'post',
+      headers: {
+        'x-macro-scheduler-secret': properties.getProperty('MACRO_SCHEDULER_SECRET')
+      },
+      muteHttpExceptions: true
+    }
+  );
+  if (response.getResponseCode() >= 400) {
+    throw new Error('Trade alert watchdog returned HTTP ' + response.getResponseCode());
+  }
+}
+```
+
+The owner must connect Telegram from the owner account and start the bot so it
+can receive direct watchdog messages. A watchdog alert is sent after a trade
+heartbeat is missing for over three minutes, three consecutive scheduler or
+quote failures, or at least three delivery failures within ten minutes.
+Notifications are deduplicated per incident, with one recovery message when
+monitoring becomes healthy again. This separate trigger detects a stopped
+scheduler trigger while the Apps Script project is still running; it cannot
+notify if the entire Apps Script project or its triggers are disabled.
+
 The trigger may continue polling while automatic alerts are OFF; the backend
 checks the saved toggle before loading events or sending any automatic message.
 No Google Cloud Scheduler job or paid scheduler service is needed.
@@ -160,15 +193,20 @@ missing or stale quotes (older than 90 seconds). Owner Studio shows the last
 scheduler check, quote freshness counts, queued triggers, and recent per-channel
 delivery results.
 
-No additional environment variables or scheduler are needed. The existing
-`MACRO_SCHEDULER_SECRET`, Telegram channel configuration, and Firebase Admin
-service account are reused. The service account needs read/write access to
+No additional server environment variables are needed. The existing
+`MACRO_SCHEDULER_SECRET`, Telegram bot token, and Firebase Admin service account
+are reused. The service account needs read/write access to
 `sharedTrades`, `vipPayloads`, `tradeAlertDeliveries`,
-`tradeTriggerScheduler`, and shared-trade timeline subcollections. Delivery
-records are retained for 30 days. Only confirmed-safe failures are retried
-(up to five attempts within 20 minutes); partial sends and uncertain outcomes
+`tradeTriggerScheduler`, `tradeTriggerWatchdog`, and shared-trade timeline
+subcollections. Delivery records are retained for 30 days. Only confirmed-safe
+failures are retried (up to five attempts within 20 minutes); partial sends and uncertain outcomes
 are recorded for review and are not retried automatically to avoid duplicate
 channel posts.
+
+The watchdog counts recent delivery failures using a Firestore aggregation
+query. Its `tradeAlertDeliveries` composite index is defined in
+`firestore.indexes.json` and must be published to Firebase before enabling the
+watchdog.
 
 Changes to `autoTriggerCycle` in `firestore.rules` must be published through
 Firebase Console separately from the Vercel deployment.

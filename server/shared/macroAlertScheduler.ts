@@ -19,6 +19,7 @@ import {
 } from './http.js';
 import { buildMacroEventAlertMessage } from './macroAlert.js';
 import { runScheduledTradeTriggers } from './tradeTriggerScheduler.js';
+import { runTradeTriggerWatchdog } from './tradeTriggerWatchdog.js';
 
 const SETTINGS_COLLECTION = 'macroAlertSettings';
 const SETTINGS_ID = 'global';
@@ -993,13 +994,28 @@ function safeSecretMatches(received: string, expected: string): boolean {
 
 export async function handleMacroAlertRequest(req: Request): Promise<Response> {
   const handler = new URL(req.url).searchParams.get('macro');
-  if (handler === 'run') {
+  if (handler === 'run' || handler === 'watchdog') {
     if (req.method !== 'POST') return methodNotAllowedResponse(['POST']);
     const expected = process.env.MACRO_SCHEDULER_SECRET?.trim() || '';
     const received = req.headers.get('x-macro-scheduler-secret') || '';
     if (!expected || !safeSecretMatches(received, expected)) {
       return jsonResponse(401, { error: 'UNAUTHORIZED_SCHEDULER' });
     }
+    if (handler === 'watchdog') {
+      try {
+        const result = await runTradeTriggerWatchdog(sendMacroTelegramMessage);
+        return jsonResponse(result.ok ? 200 : 502, result);
+      } catch (error) {
+        return jsonResponse(500, {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Trade alert watchdog failed.',
+        });
+      }
+    }
+
     const [macroResult, tradeResult] = await Promise.allSettled([
       runScheduledMacroAlerts(),
       runScheduledTradeTriggers(),

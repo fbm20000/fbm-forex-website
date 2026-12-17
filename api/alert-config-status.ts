@@ -12,6 +12,7 @@ import { getFirebaseAdminFirestore } from '../server/shared/firebaseAdmin.js';
 import { getRegisteredUserCount } from '../server/shared/registeredUsers.js';
 import { getWebPushPublicConfig } from '../server/shared/webPush.js';
 import { getTradeTriggerSchedulerStatus } from '../server/shared/tradeTriggerScheduler.js';
+import { getTradeTriggerWatchdogStatus } from '../server/shared/tradeTriggerWatchdog.js';
 
 export default {
   async fetch(req: Request): Promise<Response> {
@@ -66,9 +67,10 @@ export default {
     }
 
     const forceRefresh = url.searchParams.get('refresh') === '1';
-    const [payload, tradeTriggerScheduler] = await Promise.all([
+    const [payload, tradeTriggerScheduler, tradeTriggerWatchdog] = await Promise.all([
       getOwnerAlertConfigStatus(forceRefresh),
       getTradeTriggerSchedulerStatus(),
+      getTradeTriggerWatchdogStatus(),
     ]);
     let firestoreAdminConnected = false;
     try {
@@ -84,6 +86,7 @@ export default {
     return jsonResponse(200, {
       ...payload,
       tradeTriggerScheduler,
+      tradeTriggerWatchdog,
       firestoreAdminConnected,
       firestoreAdminError: firestoreAdminConnected
         ? null
