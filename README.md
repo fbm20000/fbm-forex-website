@@ -19,6 +19,14 @@ View your app in AI Studio: https://ai.studio/apps/3537127e-86b0-450f-bc16-4caca
 3. Run the app:
    `npm run dev`
 
+## Linting and Tests
+
+Run `npm run lint` for Firestore rules linting and TypeScript checks. Run
+`npm test` for the unit tests and Firestore rules tests. The rules tests use the
+Firestore Emulator with the isolated `demo-fbm-rules` project and require Java
+25 or newer. `npm run test:unit` runs only the unit tests without starting the
+emulator.
+
 ## Firestore Security Rules
 
 Vercel deploys the application code, but does not publish Firestore security rules.
