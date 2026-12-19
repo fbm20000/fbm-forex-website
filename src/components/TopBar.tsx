@@ -36,11 +36,12 @@ interface TopBarProps {
 
 const NAV_LINKS = [
   { href: '#top', label: 'Overview', icon: LayoutDashboard },
-  { href: '#trades', label: 'Shared Trades', icon: Activity },
   { href: '#market-calendar', label: 'Market Calendar', icon: CalendarDays },
-  { href: '#live-chat', label: 'Live Q&A', icon: Share2 },
-  { href: '#strategy', label: 'Methodology', icon: BookOpen },
+  { href: '#trades', label: 'Shared Trade Setups', icon: Activity },
+  { href: '#broker', label: 'Broker Recommendation', icon: Eye },
   { href: '#track-record', label: 'Track Record', icon: BarChart3 },
+  { href: '#strategy', label: 'Methodology', icon: BookOpen },
+  { href: '#live-chat', label: 'Live Q&A', icon: Share2 },
   { href: '#socials', label: 'Socials', icon: Share2 },
 ];
 

@@ -7001,6 +7001,26 @@ export default function App() {
 
             <Suspense
               fallback={
+                <section
+                  id="market-calendar"
+                  aria-label="Session Killzones and Economic Calendar"
+                  className="fbm-home-calendar border-b border-[#1E2532] bg-[#0B0F16]"
+                >
+                  <div role="status" className="max-w-[1200px] mx-auto min-h-[420px] p-6 text-xs text-[#8B97A8]">
+                    Loading market calendar…
+                  </div>
+                </section>
+              }
+            >
+              <SessionNewsStrip
+                events={displayedEvents}
+                syncMeta={calendarSyncMeta}
+                onRefreshCalendar={() => void refreshEconomicCalendar(true)}
+              />
+            </Suspense>
+
+            <Suspense
+              fallback={
                 <div role="status" className="max-w-[1200px] mx-auto min-h-[420px] p-6 text-xs text-[#8B97A8]">
                   Loading trade desk…
                 </div>
@@ -7039,12 +7059,18 @@ export default function App() {
               <BrokerRecommendationBanner />
             </Suspense>
 
+            <Suspense
+              fallback={
+                <div role="status" className="max-w-[1200px] mx-auto p-6 text-xs text-[#8B97A8]">
+                  Loading performance analytics…
+                </div>
+              }
+            >
+              <PerformanceView trades={displayedTrades} />
+            </Suspense>
+
             <Suspense fallback={null}>
-              <SessionNewsStrip
-                events={displayedEvents}
-                syncMeta={calendarSyncMeta}
-                onRefreshCalendar={() => void refreshEconomicCalendar(true)}
-              />
+              <StrategySection />
             </Suspense>
 
             <Suspense
@@ -7072,20 +7098,6 @@ export default function App() {
                 onOpenAuth={handleOpenAuth}
                 onOpenOwnerChatTab={openOwnerChatTab}
               />
-            </Suspense>
-
-            <Suspense fallback={null}>
-              <StrategySection />
-            </Suspense>
-
-            <Suspense
-              fallback={
-                <div role="status" className="max-w-[1200px] mx-auto p-6 text-xs text-[#8B97A8]">
-                  Loading performance analytics…
-                </div>
-              }
-            >
-              <PerformanceView trades={displayedTrades} />
             </Suspense>
 
             <Suspense fallback={null}>

@@ -11,20 +11,23 @@ export const Footer: React.FC = () => {
           </a>
 
           <nav aria-label="Footer navigation" className="fbm-footer-nav flex flex-wrap items-center gap-6 text-xs text-[#8B97A8]">
-            <a href="#trades" className="hover:text-white transition-colors">
-              Shared Trades
-            </a>
             <a href="#market-calendar" className="hover:text-white transition-colors">
               Market Calendar
             </a>
-            <a href="#live-chat" className="hover:text-white transition-colors">
-              Live Q&amp;A
+            <a href="#trades" className="hover:text-white transition-colors">
+              Shared Trade Setups
+            </a>
+            <a href="#broker" className="hover:text-white transition-colors">
+              Broker Recommendation
+            </a>
+            <a href="#track-record" className="hover:text-white transition-colors">
+              Track Record
             </a>
             <a href="#strategy" className="hover:text-white transition-colors">
               Methodology
             </a>
-            <a href="#track-record" className="hover:text-white transition-colors">
-              Track Record
+            <a href="#live-chat" className="hover:text-white transition-colors">
+              Live Q&amp;A
             </a>
             <a href="#socials" className="hover:text-white transition-colors">
               Socials
