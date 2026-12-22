@@ -27,3 +27,32 @@ The initial findings describe local source and local configuration only. No clai
 The local source now checks that a timeline's parent exists and has a boolean `isVip` value. Public reads require `isVip == false`; admin and active approved VIP reads are allowed for valid VIP parents. Public-to-VIP conversion retains the public timeline, and VIP-to-public conversion retains the protected VIP payload without copying its timeline into the public collection. Authorized views merge the retained histories by event ID. These changes have not been deployed.
 
 The Firestore rules emulator tests were added but could not run because the installed JDK is version 21 while the installed Firebase CLI requires JDK 25 or newer. The app uses the named database, but `firebase.json` still assigns rules only to `(default)`; changing that configuration requires separate approval.
+
+## Telegram Trade-Card Review
+
+**Date:** 2026-12-22
+
+**Scope:** Read-only review of Telegram card rendering, API adapters, VIP masking, public teaser dispatch, and local tests. No Firebase connection, Telegram API call, deployment, or message was used.
+
+| # | Severity | File | Lines | Vulnerability | Confidence |
+|---|----------|------|-------|---------------|------------|
+| 1 | 🟠 HIGH | `server/shared/tradeTriggerScheduler.ts`; `server/shared/telegram.ts` | `241`, `244`, `2366`, `2473`, `3694` | VIP-specific `snapshotUrl` and `outcomeImageUrl` are loaded from the VIP payload. Valid custom image URLs bypass the generated renderer's masking and the same `tradePhotoSource` is sent with public VIP teaser messages. If a VIP custom image contains private levels or pips, they can be revealed publicly. | 9/10 (code path confirmed; configured image contents not inspected) |
+| 2 | 🟡 MEDIUM | `src/utils/telegramPreview.ts`; `src/utils/signalCardSvg.ts`; `server/shared/telegram.ts` | `500`, `351`, `378`, `3694` | The VIP public teaser text reports a combined settled-pips total, while the shared outcome-card image renders partial and result pips as separate rows. This exposes a component breakdown beyond the text teaser; confirm that this breakdown is permitted for public teasers. | 8/10 (rendered fields and routing confirmed; disclosure policy not specified) |
+
+### Confirmed behavior
+
+- Generated signal cards suppress entry, stop-loss, and TP levels at `src/utils/signalCardSvg.ts:165`, and distance at `src/utils/signalCardSvg.ts:171`. The Telegram dynamic-card path omits private levels at `server/shared/telegram.ts:2327` and passes the VIP flag at `server/shared/telegram.ts:2324`.
+- Generated TP1 outcome cards suppress `floatingPips` for VIP trades in dispatch at `server/shared/telegram.ts:2484` and in the renderer at `src/utils/signalCardSvg.ts:320`. The scheduler supplies genuine `floatingPips` at `server/shared/tradeTriggerScheduler.ts:308`; for active profit-trigger states it also sets `resultPips` from those same live metrics at `server/shared/tradeTriggerScheduler.ts:370` and `server/shared/tradeTriggerScheduler.ts:378`.
+- Pending distance is rendered only when explicitly supplied and only for pending orders. TP1 secured, floating, and result values use separate fields and labels; `resultPips` is not relabeled as floating for TP1.
+- New card fields are optional. Existing Telegram text construction, channel routing, custom-image precedence, and renderer fallback order were not changed by this card work.
+- The public card APIs render request-supplied values and use the request's `isVip` flag; they do not read VIP trade data. Treat that flag as a display hint, not authorization.
+
+### Validation
+
+- Focused card, Telegram, and scheduler tests: 24/24 passed.
+- `npm run lint`: passed.
+- `npm run build`: passed; existing Vite `__dirname` and large-chunk warnings remain.
+- `git diff --check`: passed.
+- Dispatch-level tests do not verify public photo routing for VIP custom-image sources. No live Telegram or Firebase behavior was verified.
+
+**Verdict:** NOT READY FOR DEPLOYMENT REVIEW until VIP custom images are confirmed public-safe or prevented from being reused for public teasers, and the allowed visibility of the outcome-pips breakdown is confirmed.
