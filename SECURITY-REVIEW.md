@@ -20,4 +20,10 @@
 
 ## Verification limits
 
-The findings describe local source and local configuration only. No claim is made about which rules are currently deployed, whether any prior public timeline documents exist, or whether archived documents exist outside the repository. The public/private design currently separates public subcollection events from VIP payload events, but the conversion path does not make old public timeline documents inaccessible under the reviewed rules.
+The initial findings describe local source and local configuration only. No claim is made about which rules are currently deployed, whether any prior public timeline documents exist, or whether archived documents exist outside the repository. The initial audit found that the then-current public/private design separated public subcollection events from VIP payload events without making old public timeline documents inaccessible after conversion.
+
+## Remediation follow-up
+
+The local source now checks that a timeline's parent exists and has a boolean `isVip` value. Public reads require `isVip == false`; admin and active approved VIP reads are allowed for valid VIP parents. Public-to-VIP conversion retains the public timeline, and VIP-to-public conversion retains the protected VIP payload without copying its timeline into the public collection. Authorized views merge the retained histories by event ID. These changes have not been deployed.
+
+The Firestore rules emulator tests were added but could not run because the installed JDK is version 21 while the installed Firebase CLI requires JDK 25 or newer. The app uses the named database, but `firebase.json` still assigns rules only to `(default)`; changing that configuration requires separate approval.
