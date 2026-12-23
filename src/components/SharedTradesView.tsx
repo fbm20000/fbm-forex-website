@@ -48,6 +48,7 @@ import {
   getDisplayTradeStatus,
   isTradeRunningInProfit,
 } from '../utils/tradeStatus';
+import { hasExplicitTradeClassification } from '../utils/sharedTradeVisibility';
 
 const ShareCardModal = lazy(() =>
   import('./ShareCardModal').then((module) => ({
@@ -143,6 +144,12 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedClosedIds, setExpandedClosedIds] = useState<Set<string>>(new Set());
   const [expandAllClosed, setExpandAllClosed] = useState(false);
+  const canAccessVipTimeline =
+    isAdmin ||
+    (vipStatus === 'APPROVED' &&
+      (!vipExpiresAtMs ||
+        vipExpiresAtMs === 0 ||
+        (nowMs ?? Date.now()) < vipExpiresAtMs));
 
   // Per-card calculator state (persisted locally)
   const [openCalcId, setOpenCalcId] = useState<string | null>(null);
@@ -200,9 +207,14 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   useEffect(() => {
     if (!activeTimelineTradeId || !onSubscribeTimeline) return;
     const target = trades.find((t) => t.id === activeTimelineTradeId);
-    if (!target || target.isVip) return;
+    if (!target || (target.isVip && !canAccessVipTimeline)) return;
     return onSubscribeTimeline(activeTimelineTradeId);
-  }, [activeTimelineTradeId, onSubscribeTimeline, trades]);
+  }, [
+    activeTimelineTradeId,
+    canAccessVipTimeline,
+    onSubscribeTimeline,
+    trades,
+  ]);
 
   useEffect(() => {
     if (externalFilterTab) {
@@ -340,9 +352,14 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const classifiedTrades = useMemo(
+    () => trades.filter((trade) => hasExplicitTradeClassification(trade.isVip)),
+    [trades]
+  );
+
   const filteredTrades = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return trades.filter((t) => {
+    return classifiedTrades.filter((t) => {
       const entry = journalEntries[t.id];
       const matchesStatus =
         filter === 'ALL'
@@ -367,22 +384,22 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
         (t.orderType === 'LIMIT' && 'limit order'.includes(q));
       return matchesStatus && matchesSide && matchesQuery;
     });
-  }, [trades, journalEntries, filter, sideFilter, query]);
+  }, [classifiedTrades, journalEntries, filter, sideFilter, query]);
 
-  const activeCount = trades.filter(
+  const activeCount = classifiedTrades.filter(
     (t) =>
       t.status === 'ACTIVE' ||
       t.status === 'IN_PROFIT' ||
       t.status === 'TP1_HIT'
   ).length;
-  const closedCount = trades.filter(
+  const closedCount = classifiedTrades.filter(
     (t) => t.status === 'CLOSED_WIN' || t.status === 'CLOSED_LOSS'
   ).length;
   const shouldCollapseClosedByDefault = closedCount >= 4;
   const filteredClosedCount = filteredTrades.filter(
     (t) => t.status === 'CLOSED_WIN' || t.status === 'CLOSED_LOSS'
   ).length;
-  const vipCount = trades.filter((t) => Boolean(t.isVip)).length;
+  const vipCount = classifiedTrades.filter((t) => t.isVip).length;
 
   const formatStatus = (status: TradeStatus) => {
     switch (status) {
@@ -883,10 +900,13 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
               const isCopied = copiedId === trade.id;
               const isCalcOpen = openCalcId === trade.id && !isLockedVip;
               const isJournalOpen = openJournalId === trade.id && !isLockedVip;
-              const isTimelineOpen = openTimelineId === trade.id && !isLockedVip;
+              const canViewTimeline =
+                !trade.isVip || canAccessVipTimeline;
+              const isTimelineOpen =
+                openTimelineId === trade.id && canViewTimeline;
               const isInviteOpen = inviteOpenId === trade.id && isLockedVip;
               const journalEntry = journalEntries[trade.id];
-              const timelineEvents = !isLockedVip
+              const timelineEvents = canViewTimeline
                 ? tradeTimelines[trade.id] ?? []
                 : [];
 
@@ -1794,7 +1814,7 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                         </button>
                       )}
 
-                      {!isLockedVip && (
+                      {canViewTimeline && (
                         <button
                           type="button"
                           onClick={() =>

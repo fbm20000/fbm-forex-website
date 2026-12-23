@@ -60,6 +60,23 @@ service cloud.firestore {
         );
     }
 
+    function isTradeTombstoned(tradeId) {
+      return exists(/databases/$(database)/documents/deletedTradeIds/$(tradeId));
+    }
+
+    function canReadTradeTimeline(tradeId) {
+      let tradePath = /databases/$(database)/documents/sharedTrades/$(tradeId);
+      return isValidId(tradeId)
+        && !isTradeTombstoned(tradeId)
+        && exists(tradePath)
+        && get(tradePath).data.isVip is bool
+        && (
+          get(tradePath).data.isVip == false
+          || isAdmin()
+          || isVipMember()
+        );
+    }
+
     // 3. Validation Blueprints
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'traderHandle', 'createdAt', 'updatedAt'])
@@ -110,10 +127,30 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isPubliclyMaskedVipTrade(data) {
+      return data.isVip is bool
+        && data.isVip == true
+        && data.entryPrice == 'VIP_LOCKED'
+        && data.stopLoss == 'VIP_LOCKED'
+        && data.tp1 == 'VIP_LOCKED'
+        && data.tp2 == 'VIP_LOCKED'
+        && data.notes == 'VIP members only — request VIP access or sign in with an approved VIP account to view exact entry, stop-loss, and take-profit levels.'
+        && data.snapshotUrl == null
+        && data.outcomeImageUrl == null;
+    }
+
+    function isPubliclyReadableSharedTrade(data) {
+      return data.isVip is bool
+        && (
+          data.isVip == false
+          || isPubliclyMaskedVipTrade(data)
+        );
+    }
+
     function isValidSharedTrade(data, tradeId) {
       return data.keys().hasAll([
           'id', 'authorId', 'authorName', 'symbol', 'side', 'timeframe',
-          'entryPrice', 'stopLoss', 'riskPct', 'status',
+          'entryPrice', 'stopLoss', 'riskPct', 'status', 'isVip',
           'setupType', 'notes', 'likesCount', 'copiedCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -144,9 +181,9 @@ service cloud.firestore {
         && data.status in ['ACTIVE', 'IN_PROFIT', 'TP1_HIT', 'CLOSED_WIN', 'CLOSED_LOSS']
         && data.setupType in ['High Conviction', 'Swing Setup', 'Intraday Scalp', 'Breakout', 'Off']
         && data.notes is string && data.notes.size() >= 1 && data.notes.size() <= 1000
-        && (!('snapshotUrl' in data) || (data.snapshotUrl is string && data.snapshotUrl.size() <= 500))
-        && (!('outcomeImageUrl' in data) || (data.outcomeImageUrl is string && data.outcomeImageUrl.size() <= 500))
-        && (!('isVip' in data) || data.isVip is bool)
+        && (!('snapshotUrl' in data) || data.snapshotUrl == null || (data.snapshotUrl is string && data.snapshotUrl.size() <= 500))
+        && (!('outcomeImageUrl' in data) || data.outcomeImageUrl == null || (data.outcomeImageUrl is string && data.outcomeImageUrl.size() <= 500))
+        && data.isVip is bool
         && data.likesCount is number && data.likesCount >= 0
         && data.copiedCount is number && data.copiedCount >= 0
         && (!('resultPips' in data) || (data.resultPips is number && data.resultPips >= -100000 && data.resultPips <= 100000))
@@ -630,14 +667,30 @@ service cloud.firestore {
       }
     }
 
+    match /deletedTradeIds/{tradeId} {
+      allow create: if isAdmin()
+        && isValidId(tradeId)
+        && exists(/databases/$(database)/documents/sharedTrades/$(tradeId))
+        && !existsAfter(/databases/$(database)/documents/sharedTrades/$(tradeId))
+        && !existsAfter(/databases/$(database)/documents/vipPayloads/$(tradeId))
+        && incoming().keys().hasAll(['tradeId', 'deletedAt'])
+        && incoming().keys().hasOnly(['tradeId', 'deletedAt'])
+        && incoming().tradeId == tradeId
+        && incoming().deletedAt == request.time;
+      allow read, update, delete: if false;
+    }
+
     // 6. Shared Trades (Owner-Only Create/Edit/Delete; Public Read; Verified User Likes & Copies)
     match /sharedTrades/{tradeId} {
-      allow get: if isValidId(tradeId);
-      allow list: if true;
+      allow get: if isValidId(tradeId)
+        && (isAdmin() || isVipMember() || isPubliclyReadableSharedTrade(existing()));
+      allow list: if isAdmin() || isVipMember() || isPubliclyReadableSharedTrade(resource.data);
 
       allow create: if isAdmin()
         && isValidId(tradeId)
+        && !existsAfter(/databases/$(database)/documents/deletedTradeIds/$(tradeId))
         && isValidSharedTrade(incoming(), tradeId)
+        && (!incoming().isVip || isPubliclyMaskedVipTrade(incoming()))
         && incoming().authorId == request.auth.uid
         && incoming().status == 'ACTIVE'
         && incoming().likesCount == 0
@@ -647,6 +700,7 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser()
         && isValidId(tradeId)
+        && !isTradeTombstoned(tradeId)
         && isValidSharedTrade(incoming(), tradeId)
         && incoming().id == existing().id
         && incoming().authorId == existing().authorId
@@ -687,7 +741,11 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isAdmin() && isValidId(tradeId);
+      allow delete: if isAdmin()
+        && isValidId(tradeId)
+        && !exists(/databases/$(database)/documents/deletedTradeIds/$(tradeId))
+        && existsAfter(/databases/$(database)/documents/deletedTradeIds/$(tradeId))
+        && getAfter(/databases/$(database)/documents/deletedTradeIds/$(tradeId)).data.tradeId == tradeId;
 
       match /likes/{userId} {
         allow get: if isSignedIn() && isValidId(tradeId) && isValidId(userId);
@@ -710,16 +768,18 @@ service cloud.firestore {
       }
 
       match /timeline/{eventId} {
-        allow get: if isValidId(tradeId) && isValidId(eventId);
-        allow list: if true;
+        allow get: if isValidId(eventId) && canReadTradeTimeline(tradeId);
+        allow list: if canReadTradeTimeline(tradeId);
         allow create: if isAdmin()
           && isValidId(tradeId)
           && isValidId(eventId)
+          && !existsAfter(/databases/$(database)/documents/deletedTradeIds/$(tradeId))
           && isValidTradeTimelineEvent(incoming(), tradeId, eventId)
           && incoming().authorId == request.auth.uid
           && incoming().createdAt == request.time
           && existsAfter(/databases/$(database)/documents/sharedTrades/$(tradeId))
-          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.isVip != true;
+          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.isVip is bool
+          && getAfter(/databases/$(database)/documents/sharedTrades/$(tradeId)).data.isVip == false;
         allow update: if false;
         allow delete: if isAdmin() && isValidId(tradeId) && isValidId(eventId);
       }
@@ -736,10 +796,13 @@ service cloud.firestore {
 
     // 7. VIP Secret Payloads (Owner & Approved VIP Members Only)
     match /vipPayloads/{tradeId} {
-      allow get: if (isAdmin() || isVipMember()) && isValidId(tradeId);
+      allow get: if (isAdmin() || isVipMember())
+        && isValidId(tradeId)
+        && !isTradeTombstoned(tradeId);
       allow list: if isBootstrappedAdminEmail();
       allow create, update: if isAdmin()
         && isValidId(tradeId)
+        && !existsAfter(/databases/$(database)/documents/deletedTradeIds/$(tradeId))
         && isValidVipPayload(incoming(), tradeId)
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(tradeId);

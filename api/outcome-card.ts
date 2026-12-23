@@ -20,8 +20,12 @@ export default {
       const timeframe = url.searchParams.get('timeframe') || '';
       const rawResultParam = url.searchParams.get('resultPips');
       const rawPartialParam = url.searchParams.get('partialPips');
+      const rawFloatingParam = url.searchParams.get('floatingPips');
       const rawResult = rawResultParam !== null ? Number(rawResultParam) : undefined;
       const rawPartial = rawPartialParam !== null ? Number(rawPartialParam) : undefined;
+      const rawFloating =
+        rawFloatingParam !== null ? Number(rawFloatingParam) : undefined;
+      const isVip = url.searchParams.get('isVip')?.toLowerCase() === 'true';
 
       const { buffer } = await renderOutcomeCardPngBuffer({
         symbol,
@@ -37,6 +41,11 @@ export default {
           typeof rawPartial === 'number' && Number.isFinite(rawPartial)
             ? rawPartial
             : undefined,
+        floatingPips:
+          typeof rawFloating === 'number' && Number.isFinite(rawFloating)
+            ? rawFloating
+            : undefined,
+        isVip,
       });
 
       return new Response(new Uint8Array(buffer), {

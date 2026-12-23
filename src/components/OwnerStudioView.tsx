@@ -852,7 +852,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
   useEffect(() => {
     if (!openOwnerTimelineId || !onSubscribeTimeline) return;
     const target = liveTrades.find((t) => t.id === openOwnerTimelineId);
-    if (!target || target.isVip) return;
+    if (!target) return;
     return onSubscribeTimeline(openOwnerTimelineId);
   }, [openOwnerTimelineId, liveTrades, onSubscribeTimeline]);
 

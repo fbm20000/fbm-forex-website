@@ -10,6 +10,8 @@ import {
   buildOutcomeCardSvg,
   buildSignalCardSvg,
   getSignalCardMeta,
+  type OutcomeCardInput,
+  type SignalCardInput,
 } from './src/utils/signalCardSvg.ts';
 import { getLiveQuotesPayload } from './server/shared/quotes.ts';
 import { handleTelegramAuth } from './server/shared/telegramAuth.ts';
@@ -264,13 +266,11 @@ async function ensureResvgInitialized(): Promise<Uint8Array[]> {
   return cachedFontBuffers;
 }
 
-async function renderSignalCardPngBuffer(input: {
-  symbol?: string | null;
-  side?: string | null;
-  orderType?: string | null;
-}): Promise<{ buffer: Buffer; fileName: string }> {
+async function renderSignalCardPngBuffer(
+  input: SignalCardInput
+): Promise<{ buffer: Buffer; fileName: string }> {
   const meta = getSignalCardMeta(input);
-  const cacheKey = `${meta.cleanSymbol}|${meta.side}|${meta.orderType}`;
+  const cacheKey = `signal|${JSON.stringify(meta)}`;
   const fileName = `${meta.cleanSymbol.toLowerCase()}-${meta.side.toLowerCase()}-${meta.orderType.toLowerCase()}.png`;
 
   const cached = signalCardPngCache.get(cacheKey);
@@ -301,15 +301,9 @@ async function renderSignalCardPngBuffer(input: {
   return { buffer: pngBuffer, fileName };
 }
 
-async function renderOutcomeCardPngBuffer(input: {
-  symbol?: string | null;
-  side?: string | null;
-  orderType?: string | null;
-  status?: string | null;
-  resultPips?: number;
-  partialPips?: number;
-  timeframe?: string | null;
-}): Promise<{ buffer: Buffer; fileName: string }> {
+async function renderOutcomeCardPngBuffer(
+  input: OutcomeCardInput
+): Promise<{ buffer: Buffer; fileName: string }> {
   const meta = getSignalCardMeta(input);
   const status = String(input.status || 'CLOSED_WIN').toUpperCase();
   const tf = String(input.timeframe || '').trim().toUpperCase();
@@ -321,7 +315,11 @@ async function renderOutcomeCardPngBuffer(input: {
     typeof input.partialPips === 'number' && Number.isFinite(input.partialPips)
       ? input.partialPips
       : 'none';
-  const cacheKey = `outcome|${meta.cleanSymbol}|${meta.side}|${meta.orderType}|${status}|${rPips}|${pPips}|${tf}`;
+  const fPips =
+    typeof input.floatingPips === 'number' && Number.isFinite(input.floatingPips)
+      ? input.floatingPips
+      : 'none';
+  const cacheKey = `outcome|${meta.cleanSymbol}|${meta.side}|${meta.orderType}|${status}|${rPips}|${pPips}|${fPips}|${tf}|vip:${Boolean(input.isVip)}`;
   const fileName = `${meta.cleanSymbol.toLowerCase()}-${status.toLowerCase()}.png`;
 
   const cached = signalCardPngCache.get(cacheKey);
@@ -376,10 +374,37 @@ async function startServer(): Promise<void> {
       const side = typeof req.query.side === 'string' ? req.query.side : 'BUY';
       const orderType =
         typeof req.query.orderType === 'string' ? req.query.orderType : 'OFF';
+      const status =
+        typeof req.query.status === 'string' ? req.query.status : undefined;
+      const timeframe =
+        typeof req.query.timeframe === 'string' ? req.query.timeframe : undefined;
+      const setupType =
+        typeof req.query.setupType === 'string' ? req.query.setupType : undefined;
+      const entryPrice =
+        typeof req.query.entryPrice === 'string' ? req.query.entryPrice : undefined;
+      const stopLoss =
+        typeof req.query.stopLoss === 'string' ? req.query.stopLoss : undefined;
+      const tp1 = typeof req.query.tp1 === 'string' ? req.query.tp1 : undefined;
+      const tp2 = typeof req.query.tp2 === 'string' ? req.query.tp2 : undefined;
+      const distanceToEntry =
+        typeof req.query.distanceToEntry === 'string'
+          ? req.query.distanceToEntry
+          : undefined;
+      const isVip =
+        typeof req.query.isVip === 'string' && req.query.isVip.toLowerCase() === 'true';
       const { buffer } = await renderSignalCardPngBuffer({
         symbol,
         side,
         orderType,
+        status,
+        timeframe,
+        setupType,
+        entryPrice,
+        stopLoss,
+        tp1,
+        tp2,
+        distanceToEntry,
+        isVip,
       });
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -410,6 +435,12 @@ async function startServer(): Promise<void> {
         typeof req.query.partialPips === 'string'
           ? Number(req.query.partialPips)
           : undefined;
+      const rawFloating =
+        typeof req.query.floatingPips === 'string'
+          ? Number(req.query.floatingPips)
+          : undefined;
+      const isVip =
+        typeof req.query.isVip === 'string' && req.query.isVip.toLowerCase() === 'true';
 
       const { buffer } = await renderOutcomeCardPngBuffer({
         symbol,
@@ -425,6 +456,11 @@ async function startServer(): Promise<void> {
           typeof rawPartial === 'number' && Number.isFinite(rawPartial)
             ? rawPartial
             : undefined,
+        floatingPips:
+          typeof rawFloating === 'number' && Number.isFinite(rawFloating)
+            ? rawFloating
+            : undefined,
+        isVip,
       });
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'public, max-age=86400');

@@ -4,7 +4,144 @@ import {
   buildFormattedTradeAlert,
   buildVipPublicTeaserAlert,
 } from '../../src/utils/telegramPreview.js';
-import { dispatchOwnerAlerts } from './telegram.js';
+import {
+  renderOutcomeCardPngBuffer,
+  renderSignalCardPngBuffer,
+} from './cards.js';
+import { dispatchOwnerAlerts, type DispatchPayload } from './telegram.js';
+
+interface CapturedTelegramCall {
+  operation: 'sendPhoto' | 'sendMessage';
+  chatId: string;
+  photoUrl?: string;
+  photoFileName?: string;
+  photoBuffer?: Buffer;
+  messageText?: string;
+}
+
+async function captureTelegramDispatch(
+  body: DispatchPayload,
+  vipChatId = 'vip-test-chat'
+): Promise<CapturedTelegramCall[]> {
+  const calls: CapturedTelegramCall[] = [];
+  const envValues = new Map<string, string | undefined>();
+  const envOverrides: Record<string, string> = {
+    TELEGRAM_BOT_TOKEN: 'local-test-token',
+    TELEGRAM_CHAT_ID: 'public-test-chat',
+    TELEGRAM_VIP_CHAT_ID: vipChatId,
+    ENABLE_EMAIL_ALERTS: 'false',
+  };
+  for (const [key, value] of Object.entries(envOverrides)) {
+    envValues.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+
+  const originalFetch = globalThis.fetch;
+  const mockFetch: typeof fetch = async (input, init) => {
+    const requestUrl = String(input);
+    assert.match(requestUrl, /^https:\/\/api\.telegram\.org\//);
+    const operation = requestUrl.endsWith('/sendPhoto')
+      ? 'sendPhoto'
+      : 'sendMessage';
+    const requestBody = init?.body;
+    let chatId = '';
+    let photoUrl: string | undefined;
+    let photoFileName: string | undefined;
+    let photoBuffer: Buffer | undefined;
+    let messageText: string | undefined;
+
+    if (requestBody instanceof FormData) {
+      chatId = String(requestBody.get('chat_id') || '');
+      const caption = requestBody.get('caption') || requestBody.get('text');
+      if (typeof caption === 'string') messageText = caption;
+      const photo = requestBody.get('photo');
+      if (photo instanceof Blob) {
+        photoBuffer = Buffer.from(await photo.arrayBuffer());
+        photoFileName =
+          'name' in photo && typeof photo.name === 'string' ? photo.name : '';
+      }
+    } else if (typeof requestBody === 'string') {
+      const parsed = JSON.parse(requestBody) as {
+        chat_id?: unknown;
+        photo?: unknown;
+        text?: unknown;
+        caption?: unknown;
+      };
+      chatId = String(parsed.chat_id || '');
+      if (typeof parsed.photo === 'string') photoUrl = parsed.photo;
+      if (typeof parsed.text === 'string') messageText = parsed.text;
+      else if (typeof parsed.caption === 'string') messageText = parsed.caption;
+    }
+
+    calls.push({
+      operation,
+      chatId,
+      photoUrl,
+      photoFileName,
+      photoBuffer,
+      messageText,
+    });
+    return new Response(
+      JSON.stringify({ ok: false, description: 'stubbed Telegram response' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  globalThis.fetch = mockFetch;
+  try {
+    await dispatchOwnerAlerts({
+      ownerUser: {
+        uid: 'test-owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+      },
+      body: {
+        alertType: 'TRADE',
+        eventKind: 'NEW_TRADE',
+        symbol: 'XAU/USD',
+        side: 'BUY',
+        orderType: 'LIMIT',
+        timeframe: '1H',
+        status: 'ACTIVE',
+        entryPrice: 'PRIVATE_ENTRY_123',
+        stopLoss: 'PRIVATE_SL_456',
+        tp1: 'PRIVATE_TP1_789',
+        tp2: 'PRIVATE_TP2_012',
+        targetChannel: 'BOTH',
+        ...body,
+      },
+      requestOriginMeta: {},
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of envValues) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  return calls;
+}
+
+function photoCallFor(
+  calls: CapturedTelegramCall[],
+  chatId: string
+): CapturedTelegramCall {
+  const photoCall = calls.find(
+    (call) => call.operation === 'sendPhoto' && call.chatId === chatId
+  );
+  assert.ok(photoCall, `Expected sendPhoto to ${chatId}`);
+  return photoCall;
+}
+
+function messageTextFor(
+  calls: CapturedTelegramCall[],
+  chatId: string
+): string {
+  return calls
+    .filter((call) => call.chatId === chatId)
+    .map((call) => call.messageText ?? '')
+    .join('\n');
+}
 
 test('rejects direct macro alerts that bypass scheduler idempotency', async () => {
   const result = await dispatchOwnerAlerts({
@@ -337,3 +474,235 @@ test('buildVipPublicTeaserAlert handles VIP updates without mislabeling limit fi
   assert.equal(nearTp1.skip, true);
 });
 
+test('VIP custom signal image is retained for VIP but replaced by a safe public card', async () => {
+  const vipImageUrl = 'https://images.example.invalid/vip-private-signal.png';
+  const calls = await captureTelegramDispatch({
+    isVip: true,
+    targetChannel: 'AUTO',
+    notes: 'PRIVATE_NOTE_SECRET',
+    snapshotUrl: vipImageUrl,
+  });
+
+  const vipPhoto = photoCallFor(calls, 'vip-test-chat');
+  const publicPhoto = photoCallFor(calls, 'public-test-chat');
+  const expectedPublicCard = await renderSignalCardPngBuffer({
+    symbol: 'XAU/USD',
+    side: 'BUY',
+    orderType: 'LIMIT',
+    status: 'ACTIVE',
+    timeframe: '1H',
+    isVip: true,
+  });
+  assert.equal(vipPhoto.photoUrl, vipImageUrl);
+  assert.equal(publicPhoto.photoUrl, undefined);
+  assert.equal(publicPhoto.photoFileName, 'xauusd-buy-limit.png');
+  assert.deepEqual(publicPhoto.photoBuffer, expectedPublicCard.buffer);
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.chatId === 'public-test-chat' && call.photoUrl === vipImageUrl
+    ),
+    false
+  );
+  const publicText = messageTextFor(calls, 'public-test-chat');
+  assert.doesNotMatch(publicText, /PRIVATE_(?:ENTRY|SL|TP1|TP2)_\d+/);
+  assert.doesNotMatch(publicText, /PRIVATE_NOTE_SECRET/);
+  assert.match(messageTextFor(calls, 'vip-test-chat'), /PRIVATE_ENTRY_123/);
+  assert.match(messageTextFor(calls, 'vip-test-chat'), /PRIVATE_NOTE_SECRET/);
+});
+
+test('VIP custom outcome image is retained for VIP but replaced by a safe public card', async () => {
+  const vipImageUrl = 'https://images.example.invalid/vip-private-outcome.png';
+  const calls = await captureTelegramDispatch({
+    isVip: true,
+    status: 'CLOSED_WIN',
+    orderType: 'MARKET',
+    outcomeImageUrl: vipImageUrl,
+    resultPips: 84,
+  });
+
+  const vipPhoto = photoCallFor(calls, 'vip-test-chat');
+  const publicPhoto = photoCallFor(calls, 'public-test-chat');
+  const expectedPublicCard = await renderOutcomeCardPngBuffer({
+    symbol: 'XAU/USD',
+    side: 'BUY',
+    orderType: 'MARKET',
+    status: 'CLOSED_WIN',
+    resultPips: 84,
+    timeframe: '1H',
+    isVip: true,
+  });
+  assert.equal(vipPhoto.photoUrl, vipImageUrl);
+  assert.equal(publicPhoto.photoUrl, undefined);
+  assert.equal(publicPhoto.photoFileName, 'xauusd-closed_win.png');
+  assert.deepEqual(publicPhoto.photoBuffer, expectedPublicCard.buffer);
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.chatId === 'public-test-chat' && call.photoUrl === vipImageUrl
+    ),
+    false
+  );
+});
+
+test('VIP-only trade routed to the public channel uses a safe generated card', async () => {
+  const vipImageUrl = 'https://images.example.invalid/vip-private-signal.png';
+  const calls = await captureTelegramDispatch({
+    isVip: true,
+    targetChannel: 'FREE_ONLY',
+    snapshotUrl: vipImageUrl,
+  });
+
+  const publicPhoto = photoCallFor(calls, 'public-test-chat');
+  assert.equal(publicPhoto.photoUrl, undefined);
+  assert.equal(publicPhoto.photoFileName, 'xauusd-buy-limit.png');
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.chatId === 'public-test-chat' && call.photoUrl === vipImageUrl
+    ),
+    false
+  );
+  assert.equal(
+    calls.some(
+      (call) => call.operation === 'sendPhoto' && call.chatId === 'vip-test-chat'
+    ),
+    false
+  );
+});
+
+test('VIP teaser falls back to text-only when that update has no safe card image', async () => {
+  const calls = await captureTelegramDispatch({
+    isVip: true,
+    status: 'IN_PROFIT',
+    floatingPips: 38,
+    notes: 'PRIVATE_NOTE_SECRET',
+    snapshotUrl: 'https://images.example.invalid/vip-running-trade.png',
+  });
+
+  assert.equal(
+    calls.some(
+      (call) => call.operation === 'sendPhoto' && call.chatId === 'public-test-chat'
+    ),
+    false
+  );
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.operation === 'sendMessage' && call.chatId === 'public-test-chat'
+    ),
+    true
+  );
+  const publicText = messageTextFor(calls, 'public-test-chat');
+  assert.doesNotMatch(publicText, /PRIVATE_(?:ENTRY|SL|TP1|TP2)_\d+/);
+  assert.doesNotMatch(publicText, /PRIVATE_NOTE_SECRET/);
+});
+
+test('VIP updates without a public teaser never fall back to private alert text', async () => {
+  const cases = [
+    {
+      eventKind: 'OUTCOME_UPDATE',
+      status: 'CLOSED_LOSS',
+      targetChannel: 'BOTH',
+      vipChatId: 'vip-test-chat',
+    },
+    {
+      eventKind: 'NEAR_TP1',
+      status: 'IN_PROFIT',
+      targetChannel: 'FREE_ONLY',
+      vipChatId: 'vip-test-chat',
+    },
+    {
+      eventKind: 'NEAR_TP2',
+      status: 'IN_PROFIT',
+      targetChannel: 'AUTO',
+      vipChatId: 'public-test-chat',
+    },
+  ] as const;
+
+  for (const { eventKind, status, targetChannel, vipChatId } of cases) {
+    const calls = await captureTelegramDispatch(
+      {
+        isVip: true,
+        eventKind,
+        status,
+        targetChannel,
+        notes: 'PRIVATE_NOTE_SECRET',
+        snapshotUrl: 'https://images.example.invalid/vip-private.png',
+      },
+      vipChatId
+    );
+
+    assert.equal(
+      calls.some((call) => call.chatId === 'public-test-chat'),
+      false,
+      `${targetChannel} ${eventKind} must not dispatch a public fallback`
+    );
+    if (targetChannel === 'BOTH') {
+      assert.match(messageTextFor(calls, 'vip-test-chat'), /VIP STOP LOSS HIT/);
+      assert.match(messageTextFor(calls, 'vip-test-chat'), /PRIVATE_NOTE_SECRET/);
+    }
+  }
+});
+
+test('explicitly public custom images remain unchanged', async () => {
+  const publicImageUrl = 'https://images.example.invalid/public-signal.png';
+  const calls = await captureTelegramDispatch({
+    isVip: false,
+    targetChannel: 'FREE_ONLY',
+    notes: 'PRIVATE_NOTE_SECRET',
+    snapshotUrl: publicImageUrl,
+  });
+
+  assert.equal(
+    photoCallFor(calls, 'public-test-chat').photoUrl,
+    publicImageUrl
+  );
+  const publicText = messageTextFor(calls, 'public-test-chat');
+  assert.match(publicText, /PRIVATE_ENTRY_123/);
+  assert.match(publicText, /PRIVATE_NOTE_SECRET/);
+});
+
+test('missing or ambiguous VIP classification is never dispatched publicly', async () => {
+  for (const classification of [undefined, 'unknown', null, 1]) {
+    const vipImageUrl = 'https://images.example.invalid/unclassified-private.png';
+    const calls = await captureTelegramDispatch({
+      ...(classification === undefined ? {} : { isVip: classification }),
+      targetChannel: 'BOTH',
+      notes: 'PRIVATE_NOTE_SECRET',
+      snapshotUrl: vipImageUrl,
+    });
+
+    assert.equal(
+      calls.some((call) => call.chatId === 'public-test-chat'),
+      false,
+      'unclassified trade must not dispatch any public message or image'
+    );
+    assert.equal(
+      calls.some(
+        (call) =>
+          call.chatId === 'public-test-chat' && call.photoUrl === vipImageUrl
+      ),
+      false
+    );
+    const vipPhoto = photoCallFor(calls, 'vip-test-chat');
+    assert.equal(vipPhoto.photoUrl, vipImageUrl);
+    assert.match(messageTextFor(calls, 'vip-test-chat'), /PRIVATE_ENTRY_123/);
+    assert.match(messageTextFor(calls, 'vip-test-chat'), /PRIVATE_NOTE_SECRET/);
+  }
+});
+
+test('unclassified trade alerts never use AUTO or FREE_ONLY public delivery', async () => {
+  for (const targetChannel of ['AUTO', 'FREE_ONLY'] as const) {
+    const calls = await captureTelegramDispatch({
+      targetChannel,
+      snapshotUrl:
+        'https://images.example.invalid/unclassified-private.png',
+    });
+    assert.equal(
+      calls.some((call) => call.chatId === 'public-test-chat'),
+      false,
+      `${targetChannel} must not dispatch an unclassified trade publicly`
+    );
+  }
+});

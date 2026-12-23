@@ -1673,6 +1673,7 @@ export interface DispatchPayload {
   stopLoss?: unknown;
   tp1?: unknown;
   tp2?: unknown;
+  distanceToEntry?: unknown;
   riskPct?: unknown;
   notes?: unknown;
   snapshotUrl?: unknown;
@@ -1836,6 +1837,8 @@ export async function dispatchOwnerAlerts(options: {
   ].includes(rawAlertType)
     ? rawAlertType
     : 'TRADE';
+  const canSendPublicTradeAlert =
+    alertType !== 'TRADE' || typeof body.isVip === 'boolean';
   const tradeId = cleanStr(body.tradeId, 128);
   const rawTradeEventKind = cleanStr(body.eventKind, 20) || 'NEW_TRADE';
   const eventKind = [
@@ -1877,11 +1880,13 @@ export async function dispatchOwnerAlerts(options: {
   let replyMarkup:
     | { inline_keyboard: Array<Array<{ text: string; url: string }>> }
     | undefined;
-  let tradePhotoSource:
+  type TradePhotoSource =
     | { kind: 'local'; filePath: string; fileName: string; mimeType: string }
     | { kind: 'buffer'; buffer: Buffer; fileName: string; mimeType: string }
-    | { kind: 'remote'; url: string }
-    | null = null;
+    | { kind: 'remote'; url: string };
+  let tradePhotoSource: TradePhotoSource | null = null;
+  let publicTradePhotoSource: TradePhotoSource | null = null;
+  let restrictPublicTradePhoto = false;
   let isVipTradeAlert = false;
   let vipPublicTeaserHtml = '';
   let vipPublicTeaserMarkup:
@@ -2266,7 +2271,19 @@ export async function dispatchOwnerAlerts(options: {
   } else {
     const resolveTradePhotoSource = async (
       rawSnapshotUrl: string,
-      tradeMeta: { symbol: string; side: 'BUY' | 'SELL'; orderType: string }
+      tradeMeta: {
+        symbol: string;
+        side: 'BUY' | 'SELL';
+        orderType: string;
+        status: string;
+        timeframe: string;
+        entryPrice: string;
+        stopLoss: string;
+        tp1: string;
+        tp2: string;
+        distanceToEntry: string;
+        isVip: boolean;
+      }
     ): Promise<
       | { kind: 'local'; filePath: string; fileName: string; mimeType: string }
       | { kind: 'buffer'; buffer: Buffer; fileName: string; mimeType: string }
@@ -2283,12 +2300,19 @@ export async function dispatchOwnerAlerts(options: {
         let cardSymbol = tradeMeta.symbol;
         let cardSide: string = tradeMeta.side;
         let cardOrderType = tradeMeta.orderType;
+        let cardStatus = tradeMeta.status;
+        let cardTimeframe = tradeMeta.timeframe;
+        let cardDistanceToEntry = tradeMeta.distanceToEntry;
         if (isDynamicCardEndpoint) {
           try {
             const parsed = new URL(trimmed, 'http://localhost');
             cardSymbol = parsed.searchParams.get('symbol') || cardSymbol;
             cardSide = parsed.searchParams.get('side') || cardSide;
             cardOrderType = parsed.searchParams.get('orderType') || cardOrderType;
+            cardStatus = parsed.searchParams.get('status') || cardStatus;
+            cardTimeframe = parsed.searchParams.get('timeframe') || cardTimeframe;
+            cardDistanceToEntry =
+              parsed.searchParams.get('distanceToEntry') || cardDistanceToEntry;
           } catch {
             // Keep tradeMeta defaults
           }
@@ -2298,6 +2322,18 @@ export async function dispatchOwnerAlerts(options: {
             symbol: cardSymbol,
             side: cardSide,
             orderType: cardOrderType,
+            status: cardStatus,
+            timeframe: cardTimeframe,
+            distanceToEntry: cardDistanceToEntry,
+            isVip: tradeMeta.isVip,
+            ...(!tradeMeta.isVip
+              ? {
+                  entryPrice: tradeMeta.entryPrice,
+                  stopLoss: tradeMeta.stopLoss,
+                  tp1: tradeMeta.tp1,
+                  tp2: tradeMeta.tp2,
+                }
+              : {}),
           });
           return {
             kind: 'buffer',
@@ -2373,13 +2409,14 @@ export async function dispatchOwnerAlerts(options: {
     const stopLoss = cleanStr(body.stopLoss, 24);
     const tp1 = cleanStr(body.tp1, 24);
     const tp2 = cleanStr(body.tp2, 24);
+    const distanceToEntry = cleanStr(body.distanceToEntry, 32);
     const riskPct = cleanStr(body.riskPct, 16) || 'Off';
     const notes = cleanStr(body.notes, 1000);
     const snapshotUrl = cleanStr(body.snapshotUrl, 500);
     const outcomeImageUrl = cleanStr(body.outcomeImageUrl, 500);
     const movedToBreakeven = body.movedToBreakeven === true;
     const includeLinks = body.includeLinks === true;
-    const isVip = Boolean(body.isVip);
+    const isVip = body.isVip === true;
     const resultPips =
       typeof body.resultPips === 'number' && Number.isFinite(body.resultPips)
         ? body.resultPips
@@ -2448,7 +2485,11 @@ export async function dispatchOwnerAlerts(options: {
             status,
             resultPips,
             partialPips,
+            ...(status === 'TP1_HIT' && !isVip && floatingPips !== undefined
+              ? { floatingPips }
+              : {}),
             timeframe,
+            isVip,
           });
           tradePhotoSource = {
             kind: 'buffer',
@@ -2471,7 +2512,76 @@ export async function dispatchOwnerAlerts(options: {
         symbol,
         side,
         orderType,
+        status,
+        timeframe,
+        entryPrice,
+        stopLoss,
+        tp1,
+        tp2,
+        distanceToEntry,
+        isVip,
       });
+    }
+
+    const imageClassificationIsExplicit = typeof body.isVip === 'boolean';
+    restrictPublicTradePhoto = isVip || !imageClassificationIsExplicit;
+    if (restrictPublicTradePhoto) {
+      if (
+        eventKind === 'NEAR_TP1' ||
+        eventKind === 'NEAR_TP2' ||
+        status === 'IN_PROFIT'
+      ) {
+        publicTradePhotoSource = null;
+      } else {
+        try {
+          if (
+            eventKind !== 'TRADE_UPDATE' &&
+            (status === 'TP1_HIT' ||
+              status === 'CLOSED_WIN' ||
+              status === 'CLOSED_LOSS')
+          ) {
+            const { buffer, fileName } = await renderOutcomeCardPngBuffer({
+              symbol,
+              side,
+              orderType,
+              status,
+              resultPips,
+              partialPips,
+              timeframe,
+              isVip: true,
+            });
+            publicTradePhotoSource = {
+              kind: 'buffer',
+              buffer,
+              fileName,
+              mimeType: 'image/png',
+            };
+          } else {
+            const { buffer, fileName } = await renderSignalCardPngBuffer({
+              symbol,
+              side,
+              orderType,
+              status,
+              timeframe,
+              isVip: true,
+            });
+            publicTradePhotoSource = {
+              kind: 'buffer',
+              buffer,
+              fileName,
+              mimeType: 'image/png',
+            };
+          }
+        } catch (error) {
+          console.error(
+            'Unable to render a safe public VIP teaser card; falling back to text-only delivery.',
+            error
+          );
+          publicTradePhotoSource = null;
+        }
+      }
+    } else {
+      publicTradePhotoSource = tradePhotoSource;
     }
 
     isVipTradeAlert = isVip;
@@ -3563,7 +3673,11 @@ export async function dispatchOwnerAlerts(options: {
       }
     } else if (effectiveTargetChannel === 'FREE_ONLY') {
       vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
-      if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
+      if (
+        canSendPublicTradeAlert &&
+        !skipPublicTeaser &&
+        (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage))
+      ) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
@@ -3572,7 +3686,7 @@ export async function dispatchOwnerAlerts(options: {
           'free',
           tgChatId || '',
           freeHtml,
-          tradePhotoSource,
+          restrictPublicTradePhoto ? publicTradePhotoSource : tradePhotoSource,
           freeMarkup,
           editMsgIdByKind.free
         );
@@ -3581,9 +3695,15 @@ export async function dispatchOwnerAlerts(options: {
         if (!pubRes.ok && pubRes.error) {
           telegramError = pubRes.error;
         }
+      } else if (!canSendPublicTradeAlert || skipPublicTeaser) {
+        telegramStatus = 'skipped';
       }
     } else if (effectiveTargetChannel === 'BOTH') {
-      if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
+      if (
+        canSendPublicTradeAlert &&
+        !skipPublicTeaser &&
+        (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage))
+      ) {
         const freeHtml =
           isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
         const freeMarkup =
@@ -3592,7 +3712,7 @@ export async function dispatchOwnerAlerts(options: {
           'free',
           tgChatId || '',
           freeHtml,
-          tradePhotoSource,
+          restrictPublicTradePhoto ? publicTradePhotoSource : tradePhotoSource,
           freeMarkup,
           editMsgIdByKind.free
         );
@@ -3601,6 +3721,8 @@ export async function dispatchOwnerAlerts(options: {
         if (!pubRes.ok && pubRes.error) {
           telegramError = pubRes.error;
         }
+      } else if (!canSendPublicTradeAlert || skipPublicTeaser) {
+        telegramStatus = 'skipped';
       } else {
         telegramStatus = 'not_configured';
       }
@@ -3646,7 +3768,7 @@ export async function dispatchOwnerAlerts(options: {
           'free',
           tgChatId || '',
           vipPublicTeaserHtml,
-          tradePhotoSource,
+          restrictPublicTradePhoto ? publicTradePhotoSource : tradePhotoSource,
           vipPublicTeaserMarkup,
           editMsgIdByKind.free
         );
@@ -3658,7 +3780,11 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         telegramStatus = tgChatId ? 'skipped' : vipTelegramStatus;
       }
-    } else if (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage)) {
+    } else if (
+      canSendPublicTradeAlert &&
+      !skipPublicTeaser &&
+      (tgChatId || (isTradeUpdateReply && hasOriginalFreeMessage))
+    ) {
       const freeHtml =
         isVipTradeAlert && vipPublicTeaserHtml ? vipPublicTeaserHtml : htmlText;
       const freeMarkup =
@@ -3667,7 +3793,7 @@ export async function dispatchOwnerAlerts(options: {
         'free',
         tgChatId || '',
         freeHtml,
-        tradePhotoSource,
+        restrictPublicTradePhoto ? publicTradePhotoSource : tradePhotoSource,
         freeMarkup,
         editMsgIdByKind.free
       );
@@ -3691,6 +3817,8 @@ export async function dispatchOwnerAlerts(options: {
       } else {
         vipTelegramStatus = vipTelegramConfigured ? 'skipped' : 'not_configured';
       }
+    } else if (!canSendPublicTradeAlert || skipPublicTeaser) {
+      telegramStatus = 'skipped';
     } else if (tgVipChatId || (isTradeUpdateReply && hasOriginalVipMessage)) {
       const vipRes = await deliverTradeAlertToChat(
         'vip',

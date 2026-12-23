@@ -7,6 +7,8 @@ import {
   buildOutcomeCardSvg,
   buildSignalCardSvg,
   getSignalCardMeta,
+  type OutcomeCardInput,
+  type SignalCardInput,
 } from '../../src/utils/signalCardSvg.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -108,13 +110,11 @@ async function ensureResvgInitialized(): Promise<Uint8Array[]> {
   return cachedFontBuffers;
 }
 
-export async function renderSignalCardPngBuffer(input: {
-  symbol?: string | null;
-  side?: string | null;
-  orderType?: string | null;
-}): Promise<{ buffer: Buffer; fileName: string }> {
+export async function renderSignalCardPngBuffer(
+  input: SignalCardInput
+): Promise<{ buffer: Buffer; fileName: string }> {
   const meta = getSignalCardMeta(input);
-  const cacheKey = `${meta.cleanSymbol}|${meta.side}|${meta.orderType}`;
+  const cacheKey = `signal|${JSON.stringify(meta)}`;
   const fileName = `${meta.cleanSymbol.toLowerCase()}-${meta.side.toLowerCase()}-${meta.orderType.toLowerCase()}.png`;
 
   const cached = signalCardPngCache.get(cacheKey);
@@ -145,15 +145,9 @@ export async function renderSignalCardPngBuffer(input: {
   return { buffer: pngBuffer, fileName };
 }
 
-export async function renderOutcomeCardPngBuffer(input: {
-  symbol?: string | null;
-  side?: string | null;
-  orderType?: string | null;
-  status?: string | null;
-  resultPips?: number;
-  partialPips?: number;
-  timeframe?: string | null;
-}): Promise<{ buffer: Buffer; fileName: string }> {
+export async function renderOutcomeCardPngBuffer(
+  input: OutcomeCardInput
+): Promise<{ buffer: Buffer; fileName: string }> {
   const meta = getSignalCardMeta(input);
   const status = String(input.status || 'CLOSED_WIN').toUpperCase();
   const tf = String(input.timeframe || '').trim().toUpperCase();
@@ -165,7 +159,11 @@ export async function renderOutcomeCardPngBuffer(input: {
     typeof input.partialPips === 'number' && Number.isFinite(input.partialPips)
       ? input.partialPips
       : 'none';
-  const cacheKey = `outcome|${meta.cleanSymbol}|${meta.side}|${meta.orderType}|${status}|${rPips}|${pPips}|${tf}`;
+  const fPips =
+    typeof input.floatingPips === 'number' && Number.isFinite(input.floatingPips)
+      ? input.floatingPips
+      : 'none';
+  const cacheKey = `outcome|${meta.cleanSymbol}|${meta.side}|${meta.orderType}|${status}|${rPips}|${pPips}|${fPips}|${tf}|vip:${Boolean(input.isVip)}`;
   const fileName = `${meta.cleanSymbol.toLowerCase()}-${status.toLowerCase()}.png`;
 
   const cached = signalCardPngCache.get(cacheKey);

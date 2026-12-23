@@ -101,3 +101,16 @@ The Firestore rules emulator tests were added but could not run because the inst
 5. Remove or guard the module-level Firestore connectivity probe before running unit tests in an audit environment that forbids live Firebase access.
 
 **Verdict:** NOT READY — BLOCKING ISSUES FOUND.
+
+## HIGH-Priority VIP Privacy Remediation
+
+**Date:** 2026-12-23
+
+The two HIGH findings above have been addressed in the local worktree:
+
+- Telegram trade alerts now require `isVip` to be an explicit boolean before any public-channel delivery. Explicit public trades retain their existing message and image behavior; VIP delivery and masked public teasers remain intact.
+- Public shared-trade reads now require an explicit classification. Public VIP teaser queries are constrained to fully masked levels/notes and null image fields; the website filters invalid projections and masks VIP fields whenever access is unavailable. New VIP public projections write the required mask values.
+
+Focused Telegram dispatch and website-visibility tests passed (14/14), as did lint, TypeScript checks, build, and `git diff --check`. Firestore rules tests could not start because the installed Firebase CLI requires JDK 25 and only JDK 21 is available. The emulator was not started; no live Firebase, Telegram, migration, or deployment operation was performed.
+
+Legacy records with missing or malformed classification, or VIP records without the complete public mask, are intentionally excluded from public website reads. No data migration was performed. Authorized owner/active-VIP reads continue through the privileged path, but legacy records remain subject to their existing data quality and payload availability.

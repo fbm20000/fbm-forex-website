@@ -16,10 +16,28 @@ export default {
       const symbol = url.searchParams.get('symbol') || 'XAU/USD';
       const side = url.searchParams.get('side') || 'BUY';
       const orderType = url.searchParams.get('orderType') || 'OFF';
+      const status = url.searchParams.get('status');
+      const timeframe = url.searchParams.get('timeframe');
+      const setupType = url.searchParams.get('setupType');
+      const entryPrice = url.searchParams.get('entryPrice');
+      const stopLoss = url.searchParams.get('stopLoss');
+      const tp1 = url.searchParams.get('tp1');
+      const tp2 = url.searchParams.get('tp2');
+      const distanceToEntry = url.searchParams.get('distanceToEntry');
+      const isVip = url.searchParams.get('isVip')?.toLowerCase() === 'true';
       const { buffer } = await renderSignalCardPngBuffer({
         symbol,
         side,
         orderType,
+        status,
+        timeframe,
+        setupType,
+        entryPrice,
+        stopLoss,
+        tp1,
+        tp2,
+        distanceToEntry,
+        isVip,
       });
 
       return new Response(new Uint8Array(buffer), {

@@ -197,15 +197,16 @@ function targetChannel(value: unknown): TelegramTargetChannel {
     : 'AUTO';
 }
 
-function parseTrade(
+export function parseTrade(
   id: string,
   raw: Record<string, unknown>,
   vipRaw?: Record<string, unknown>
 ): TriggerTrade | null {
+  if (typeof raw.isVip !== 'boolean') return null;
   const status = raw.status;
   const side = raw.side;
   const orderType = validOrderType(raw.orderType) ? raw.orderType : 'OFF';
-  const isVip = raw.isVip === true;
+  const isVip = raw.isVip;
   const entryPrice = isVip ? text(vipRaw?.entryPrice) : text(raw.entryPrice);
   const stopLoss = isVip ? text(vipRaw?.stopLoss) : text(raw.stopLoss);
   const tp1 = isVip ? text(vipRaw?.tp1) : text(raw.tp1);
@@ -460,7 +461,7 @@ function timelineNote(plan: TradeTriggerPlan): string {
   return plan.notes.slice(0, 1000);
 }
 
-async function queueTrigger(
+export async function queueTrigger(
   firestore: Firestore,
   trade: TriggerTrade,
   plan: TradeTriggerPlan,
@@ -471,6 +472,7 @@ async function queueTrigger(
   const eventId = triggerEventId(trade, plan);
   const tradeRef = firestore.collection('sharedTrades').doc(trade.id);
   const vipRef = firestore.collection('vipPayloads').doc(trade.id);
+  const tombstoneRef = firestore.collection('deletedTradeIds').doc(trade.id);
   const deliveryRef = firestore.collection(DELIVERIES).doc(eventId);
   const timelineEventId = `auto_${eventId.slice(0, 24)}`;
   const timelineRef = tradeRef.collection('timeline').doc(timelineEventId);
@@ -479,6 +481,9 @@ async function queueTrigger(
   const dispatchPayload = createDispatchPayload(trade, plan, eventId);
 
   return firestore.runTransaction(async (transaction) => {
+    const tombstone = await transaction.get(tombstoneRef);
+    if (tombstone.exists) return false;
+
     const currentTrade = await transaction.get(tradeRef);
     const existingDelivery = await transaction.get(deliveryRef);
     const currentVip = trade.isVip ? await transaction.get(vipRef) : null;
@@ -560,7 +565,9 @@ async function queueTrigger(
   });
 }
 
-function parseDispatchPayload(value: unknown): DispatchPayload | null {
+function parseDispatchPayload(
+  value: unknown
+): (DispatchPayload & { tradeId: string }) | null {
   if (
     !isRecord(value) ||
     value.alertType !== 'TRADE' ||
@@ -570,7 +577,17 @@ function parseDispatchPayload(value: unknown): DispatchPayload | null {
   ) {
     return null;
   }
-  return value as DispatchPayload;
+  return { ...value, tradeId: value.tradeId };
+}
+
+function deletedTradeDeliveryUpdate(): Record<string, unknown> {
+  return {
+    status: 'BLOCKED',
+    retryable: false,
+    error: 'Trade was deleted before Telegram delivery.',
+    leaseUntil: FieldValue.delete(),
+    updatedAt: FieldValue.serverTimestamp(),
+  };
 }
 
 export function resolveTradeTriggerDeliveryOutcome(
@@ -633,7 +650,11 @@ async function claimPendingDelivery(
   firestore: Firestore,
   deliveryRef: DocumentReference,
   now: number
-): Promise<{ payload: DispatchPayload; attempts: number; createdAt: number } | null> {
+): Promise<{
+  payload: DispatchPayload & { tradeId: string };
+  attempts: number;
+  createdAt: number;
+} | null> {
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(deliveryRef);
     if (!snapshot.exists) return null;
@@ -681,6 +702,13 @@ async function claimPendingDelivery(
       });
       return null;
     }
+    const tombstone = await transaction.get(
+      firestore.collection('deletedTradeIds').doc(payload.tradeId)
+    );
+    if (tombstone.exists) {
+      transaction.update(deliveryRef, deletedTradeDeliveryUpdate());
+      return null;
+    }
     const nextAttempt = attempts + 1;
     transaction.update(deliveryRef, {
       status: 'SENDING',
@@ -691,6 +719,23 @@ async function claimPendingDelivery(
       updatedAt: FieldValue.serverTimestamp(),
     });
     return { payload, attempts: nextAttempt, createdAt };
+  });
+}
+
+async function authorizeDeliveryDispatch(
+  firestore: Firestore,
+  deliveryRef: DocumentReference,
+  tradeId: string
+): Promise<boolean> {
+  return firestore.runTransaction(async (transaction) => {
+    const delivery = await transaction.get(deliveryRef);
+    const tombstone = await transaction.get(
+      firestore.collection('deletedTradeIds').doc(tradeId)
+    );
+    if (!delivery.exists || delivery.get('status') !== 'SENDING') return false;
+    if (!tombstone.exists) return true;
+    transaction.update(deliveryRef, deletedTradeDeliveryUpdate());
+    return false;
   });
 }
 
@@ -713,9 +758,10 @@ async function settleDelivery(
   });
 }
 
-async function sendPendingDeliveries(
+export async function sendPendingDeliveries(
   firestore: Firestore,
-  now: number
+  now: number,
+  dispatchAlerts: typeof dispatchOwnerAlerts = dispatchOwnerAlerts
 ): Promise<number> {
   const snapshot = await firestore
     .collection(DELIVERIES)
@@ -733,13 +779,19 @@ async function sendPendingDeliveries(
     const deliveryRef = document.ref;
     const claimed = await claimPendingDelivery(firestore, deliveryRef, now);
     if (!claimed) continue;
+    const payload =
+      claimed.attempts > 1
+        ? { ...claimed.payload, suppressWebPush: true }
+        : claimed.payload;
+    const canDispatch = await authorizeDeliveryDispatch(
+      firestore,
+      deliveryRef,
+      payload.tradeId
+    );
+    if (!canDispatch) continue;
     let response: Record<string, unknown>;
     try {
-      const payload =
-        claimed.attempts > 1
-          ? { ...claimed.payload, suppressWebPush: true }
-          : claimed.payload;
-      const dispatch = await dispatchOwnerAlerts({
+      const dispatch = await dispatchAlerts({
         ownerUser,
         body: payload,
         requestOriginMeta: {

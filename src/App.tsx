@@ -29,6 +29,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
 } from 'firebase/firestore';
 import {
   auth,
@@ -54,6 +55,13 @@ import {
   buildVipApprovalDocumentUpdate,
 } from './utils/vipMembershipApproval';
 import type { TradeAlertOutcomeHint } from './utils/telegramPreview';
+import {
+  hasExplicitTradeClassification,
+  isSafePublicSharedTradeProjection,
+  maskVipTradeFieldsForPublic,
+  VIP_LOCKED_TRADE_VALUE,
+  VIP_MASKED_TRADE_NOTES,
+} from './utils/sharedTradeVisibility';
 
 const ShareTradeModal = lazy(() =>
   import('./components/ShareTradeModal').then((m) => ({
@@ -142,6 +150,7 @@ import {
   writeColorMode,
 } from './utils/colorMode';
 import type { ColorMode } from './utils/colorMode';
+import { mergeTradeTimelineEvents } from './utils/tradeTimeline';
 
 const LiveChatView = lazy(() =>
   import('./components/LiveChatView').then((module) => ({
@@ -181,8 +190,7 @@ const PerformanceView = lazy(() =>
 
 const ADMIN_EMAIL = 'ma12mobright@gmail.com';
 
-const VIP_MASKED_NOTES =
-  'VIP members only — request VIP access or sign in with an approved VIP account to view exact entry, stop-loss, and take-profit levels.';
+const VIP_MASKED_NOTES = VIP_MASKED_TRADE_NOTES;
 
 function sanitizeHandle(raw: string, fallbackUid: string): string {
   const cleaned = raw
@@ -872,183 +880,250 @@ export default function App() {
     };
   }, [firebaseUser]);
 
+  const isEffectiveVip = Boolean(
+    vipStatus === 'APPROVED' &&
+      (!vipExpiresAtMs || vipExpiresAtMs === 0 || nowMs < vipExpiresAtMs)
+  );
+
   // 2. Public Real-Time Shared Trades Listener
   useEffect(() => {
     const path = 'sharedTrades';
-    const q = query(collection(db, path), orderBy('createdAt', 'desc'));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rows: SharedTrade[] = snap.docs.map((d) => {
-          const data = d.data();
-          const isVip = Boolean(data.isVip);
-          return {
-            id: String(data.id ?? d.id),
-            authorId: String(data.authorId),
-            authorName: String(data.authorName),
-            symbol: String(data.symbol),
-            side: data.side as OrderSide,
-            orderType:
-              data.orderType === 'LIMIT' ||
-              data.orderType === 'MARKET' ||
-              data.orderType === 'OFF'
-                ? (data.orderType as OrderType)
-                : undefined,
-            timeframe: data.timeframe as Timeframe,
-            entryPrice: String(data.entryPrice),
-            stopLoss: String(data.stopLoss),
-            tp1:
-              typeof data.tp1 === 'string' && data.tp1.trim()
-                ? data.tp1
-                : undefined,
-            tp2:
-              typeof data.tp2 === 'string' && data.tp2.trim()
-                ? data.tp2
-                : undefined,
-            riskPct: String(data.riskPct),
-            status: data.status as TradeStatus,
-            setupType: data.setupType as SetupType,
-            notes: String(data.notes),
-            snapshotUrl:
-              typeof data.snapshotUrl === 'string' ? data.snapshotUrl : undefined,
-            outcomeImageUrl:
-              typeof data.outcomeImageUrl === 'string'
-                ? data.outcomeImageUrl
-                : undefined,
-            isVip,
-            isUnlocked: !isVip,
-            likes: Number(data.likesCount ?? 0),
-            copiedCount: Number(data.copiedCount ?? 0),
-            resultPips:
-              typeof data.resultPips === 'number' ? data.resultPips : undefined,
-            partialPips:
-              typeof data.partialPips === 'number' ? data.partialPips : undefined,
-            timelineCount:
-              typeof data.timelineCount === 'number'
-                ? data.timelineCount
-                : undefined,
-            autoTriggerCycle:
-              typeof data.autoTriggerCycle === 'number'
-                ? data.autoTriggerCycle
-                : undefined,
-            autoTriggerAlerts: Boolean(data.autoTriggerAlerts),
-            telegramTarget:
-              data.telegramTarget === 'VIP_ONLY' ||
-              data.telegramTarget === 'FREE_ONLY' ||
-              data.telegramTarget === 'BOTH' ||
-              data.telegramTarget === 'AUTO'
-                ? (data.telegramTarget as TelegramTargetChannel)
-                : undefined,
-            autoProfitAlertEnabled: Boolean(data.autoProfitAlertEnabled),
-            autoProfitPips:
-              typeof data.autoProfitPips === 'number'
-                ? data.autoProfitPips
-                : undefined,
-            autoProfitMoveSlBe: Boolean(data.autoProfitMoveSlBe),
-            autoNearTp1Enabled: Boolean(data.autoNearTp1Enabled),
-            autoNearTp2Enabled: Boolean(data.autoNearTp2Enabled),
-            autoNearTpBufferPips:
-              typeof data.autoNearTpBufferPips === 'number'
-                ? data.autoNearTpBufferPips
-                : undefined,
-            telegramMessageRefs: Array.isArray(data.telegramMessageRefs)
-              ? data.telegramMessageRefs
-                  .filter(
-                    (item): item is string =>
-                      typeof item === 'string' && /^(free|vip):\d{1,20}$/.test(item)
-                  )
-                  .slice(0, 10)
+    const hasVipDataAccess = isAdmin || isEffectiveVip;
+    const publicQuery = query(
+      collection(db, path),
+      where('isVip', '==', false)
+    );
+    const vipPreviewQuery = query(
+      collection(db, path),
+      where('isVip', '==', true),
+      where('entryPrice', '==', VIP_LOCKED_TRADE_VALUE),
+      where('stopLoss', '==', VIP_LOCKED_TRADE_VALUE),
+      where('tp1', '==', VIP_LOCKED_TRADE_VALUE),
+      where('tp2', '==', VIP_LOCKED_TRADE_VALUE),
+      where('notes', '==', VIP_MASKED_NOTES),
+      where('snapshotUrl', '==', null),
+      where('outcomeImageUrl', '==', null)
+    );
+    const subscriptions = hasVipDataAccess
+      ? [
+          {
+            key: 'authorized',
+            query: query(collection(db, path), orderBy('createdAt', 'desc')),
+          },
+        ]
+      : [
+          { key: 'public', query: publicQuery },
+          { key: 'vipPreview', query: vipPreviewQuery },
+        ];
+    const docsBySource = new Map<
+      string,
+      Array<{ id: string; data: DocumentData }>
+    >();
+    const readySources = new Set<string>();
+
+    const publishRows = () => {
+      if (subscriptions.some(({ key }) => !readySources.has(key))) return;
+      const docs = [...docsBySource.values()]
+        .flat()
+        .filter(({ data }) =>
+          hasVipDataAccess
+            ? hasExplicitTradeClassification(data.isVip)
+            : isSafePublicSharedTradeProjection(data)
+        )
+        .sort(
+          (a, b) =>
+            toMillis(b.data.createdAt) - toMillis(a.data.createdAt)
+        );
+      const rows: SharedTrade[] = docs.map(({ id: documentId, data }) => {
+        const isVip = data.isVip === true;
+        return {
+          id: String(data.id ?? documentId),
+          authorId: String(data.authorId),
+          authorName: String(data.authorName),
+          symbol: String(data.symbol),
+          side: data.side as OrderSide,
+          orderType:
+            data.orderType === 'LIMIT' ||
+            data.orderType === 'MARKET' ||
+            data.orderType === 'OFF'
+              ? (data.orderType as OrderType)
               : undefined,
-            telegramReactionCount:
-              typeof data.telegramReactionCount === 'number'
-                ? data.telegramReactionCount
-                : undefined,
-            telegramReactionSummary:
-              typeof data.telegramReactionSummary === 'string' &&
-              data.telegramReactionSummary.trim()
-                ? data.telegramReactionSummary
-                : undefined,
-            createdAt: toMillis(data.createdAt),
-            updatedAt: toMillis(data.updatedAt),
+          timeframe: data.timeframe as Timeframe,
+          entryPrice: String(data.entryPrice),
+          stopLoss: String(data.stopLoss),
+          tp1:
+            typeof data.tp1 === 'string' && data.tp1.trim()
+              ? data.tp1
+              : undefined,
+          tp2:
+            typeof data.tp2 === 'string' && data.tp2.trim()
+              ? data.tp2
+              : undefined,
+          riskPct: String(data.riskPct),
+          status: data.status as TradeStatus,
+          setupType: data.setupType as SetupType,
+          notes: String(data.notes),
+          snapshotUrl:
+            typeof data.snapshotUrl === 'string' ? data.snapshotUrl : undefined,
+          outcomeImageUrl:
+            typeof data.outcomeImageUrl === 'string'
+              ? data.outcomeImageUrl
+              : undefined,
+          isVip,
+          isUnlocked: !isVip,
+          likes: Number(data.likesCount ?? 0),
+          copiedCount: Number(data.copiedCount ?? 0),
+          resultPips:
+            typeof data.resultPips === 'number' ? data.resultPips : undefined,
+          partialPips:
+            typeof data.partialPips === 'number' ? data.partialPips : undefined,
+          timelineCount:
+            typeof data.timelineCount === 'number'
+              ? data.timelineCount
+              : undefined,
+          autoTriggerCycle:
+            typeof data.autoTriggerCycle === 'number'
+              ? data.autoTriggerCycle
+              : undefined,
+          autoTriggerAlerts: Boolean(data.autoTriggerAlerts),
+          telegramTarget:
+            data.telegramTarget === 'VIP_ONLY' ||
+            data.telegramTarget === 'FREE_ONLY' ||
+            data.telegramTarget === 'BOTH' ||
+            data.telegramTarget === 'AUTO'
+              ? (data.telegramTarget as TelegramTargetChannel)
+              : undefined,
+          autoProfitAlertEnabled: Boolean(data.autoProfitAlertEnabled),
+          autoProfitPips:
+            typeof data.autoProfitPips === 'number'
+              ? data.autoProfitPips
+              : undefined,
+          autoProfitMoveSlBe: Boolean(data.autoProfitMoveSlBe),
+          autoNearTp1Enabled: Boolean(data.autoNearTp1Enabled),
+          autoNearTp2Enabled: Boolean(data.autoNearTp2Enabled),
+          autoNearTpBufferPips:
+            typeof data.autoNearTpBufferPips === 'number'
+              ? data.autoNearTpBufferPips
+              : undefined,
+          telegramMessageRefs: Array.isArray(data.telegramMessageRefs)
+            ? data.telegramMessageRefs
+                .filter(
+                  (item): item is string =>
+                    typeof item === 'string' && /^(free|vip):\d{1,20}$/.test(item)
+                )
+                .slice(0, 10)
+            : undefined,
+          telegramReactionCount:
+            typeof data.telegramReactionCount === 'number'
+              ? data.telegramReactionCount
+              : undefined,
+          telegramReactionSummary:
+            typeof data.telegramReactionSummary === 'string' &&
+            data.telegramReactionSummary.trim()
+              ? data.telegramReactionSummary
+              : undefined,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        };
+      });
+      setFirestoreTrades(rows);
+
+      if (!tradesHydratedRef.current) {
+        tradesHydratedRef.current = true;
+        rows.forEach((r) => {
+          seenTradeStateRef.current[r.id] = {
+            status: r.status,
+            partialPips: r.partialPips,
+            resultPips: r.resultPips,
           };
         });
-        setFirestoreTrades(rows);
-
-        if (!tradesHydratedRef.current) {
-          tradesHydratedRef.current = true;
-          rows.forEach((r) => {
+      } else {
+        rows.forEach((r) => {
+          const prev = seenTradeStateRef.current[r.id];
+          if (!prev) {
             seenTradeStateRef.current[r.id] = {
               status: r.status,
               partialPips: r.partialPips,
               resultPips: r.resultPips,
             };
-          });
-        } else {
-          rows.forEach((r) => {
-            const prev = seenTradeStateRef.current[r.id];
-            if (!prev) {
-              seenTradeStateRef.current[r.id] = {
-                status: r.status,
-                partialPips: r.partialPips,
-                resultPips: r.resultPips,
-              };
-              pushDeskAlert(
-                {
-                  id: `trd_${r.id}_${Date.now()}`,
-                  kind: 'TRADE',
-                  symbol: r.symbol,
-                  title: `New ${r.isVip ? 'VIP ' : ''}${r.side} ${r.symbol}`,
-                  detail: r.isVip
-                    ? `VIP ${r.timeframe} setup published on the desk.`
-                    : `${r.timeframe} · Entry ${r.entryPrice} · SL ${r.stopLoss}`,
-                  href: '#trades',
-                  createdAt: Date.now(),
-                },
-                'alert'
-              );
-            } else if (
-              prev.status !== r.status ||
-              prev.partialPips !== r.partialPips ||
-              prev.resultPips !== r.resultPips
-            ) {
-              seenTradeStateRef.current[r.id] = {
-                status: r.status,
-                partialPips: r.partialPips,
-                resultPips: r.resultPips,
-              };
-              const statusLabel =
-                r.status === 'IN_PROFIT'
-                  ? 'Running in Profit'
-                  : r.status === 'TP1_HIT'
-                  ? 'TP1 Secured'
-                  : r.status === 'CLOSED_WIN'
-                  ? 'Closed Win'
-                  : r.status === 'CLOSED_LOSS'
-                  ? 'Stopped Out'
-                  : 'Reopened Active';
-              pushDeskAlert(
-                {
-                  id: `upd_${r.id}_${Date.now()}`,
-                  kind: 'UPDATE',
-                  symbol: r.symbol,
-                  title: `${r.symbol} · ${statusLabel}`,
-                  detail: r.notes,
-                  href: '#trades',
-                  createdAt: Date.now(),
-                },
-                'alert'
-              );
-            }
-          });
-        }
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, path);
+            pushDeskAlert(
+              {
+                id: `trd_${r.id}_${Date.now()}`,
+                kind: 'TRADE',
+                symbol: r.symbol,
+                title: `New ${r.isVip ? 'VIP ' : ''}${r.side} ${r.symbol}`,
+                detail: r.isVip
+                  ? `VIP ${r.timeframe} setup published on the desk.`
+                  : `${r.timeframe} · Entry ${r.entryPrice} · SL ${r.stopLoss}`,
+                href: '#trades',
+                createdAt: Date.now(),
+              },
+              'alert'
+            );
+          } else if (
+            prev.status !== r.status ||
+            prev.partialPips !== r.partialPips ||
+            prev.resultPips !== r.resultPips
+          ) {
+            seenTradeStateRef.current[r.id] = {
+              status: r.status,
+              partialPips: r.partialPips,
+              resultPips: r.resultPips,
+            };
+            const statusLabel =
+              r.status === 'IN_PROFIT'
+                ? 'Running in Profit'
+                : r.status === 'TP1_HIT'
+                ? 'TP1 Secured'
+                : r.status === 'CLOSED_WIN'
+                ? 'Closed Win'
+                : r.status === 'CLOSED_LOSS'
+                ? 'Stopped Out'
+                : 'Reopened Active';
+            pushDeskAlert(
+              {
+                id: `upd_${r.id}_${Date.now()}`,
+                kind: 'UPDATE',
+                symbol: r.symbol,
+                title: `${r.symbol} · ${statusLabel}`,
+                detail: r.notes,
+                href: '#trades',
+                createdAt: Date.now(),
+              },
+              'alert'
+            );
+          }
+        });
       }
+    };
+
+    const onSnapshotError = (source: string, err: Error) => {
+      if (!readySources.has(source)) {
+        docsBySource.set(source, []);
+        readySources.add(source);
+        publishRows();
+      }
+      handleFirestoreError(err, OperationType.LIST, path);
+    };
+    const unsubscribers = subscriptions.map(({ key, query: tradeQuery }) =>
+      onSnapshot(
+        tradeQuery,
+        (snap) => {
+          docsBySource.set(
+            key,
+            snap.docs.map((d) => ({ id: d.id, data: d.data() }))
+          );
+          readySources.add(key);
+          publishRows();
+        },
+        (err) => onSnapshotError(key, err)
+      )
     );
 
-    return () => unsub();
-  }, [pushDeskAlert]);
+    return () => {
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [isAdmin, isEffectiveVip, pushDeskAlert]);
 
   // 3. Public Social Channels Listener
   useEffect(() => {
@@ -1451,11 +1526,6 @@ export default function App() {
       unsubJournal();
     };
   }, [authReady, firebaseUser]);
-
-  const isEffectiveVip = Boolean(
-    vipStatus === 'APPROVED' &&
-      (!vipExpiresAtMs || vipExpiresAtMs === 0 || nowMs < vipExpiresAtMs)
-  );
 
   // 5a. Fetch VIP Payloads strictly for Owner or Active Approved VIP Members
   useEffect(() => {
@@ -2367,6 +2437,7 @@ export default function App() {
       return {
         ...t,
         ...tgFields,
+        ...maskVipTradeFieldsForPublic(t),
         isUnlocked: false,
         liked: likedTradeIds.has(t.id),
       };
@@ -2447,12 +2518,14 @@ export default function App() {
       ...publicTimelines,
     };
     Object.entries(vipPayloads).forEach(([tradeId, payload]) => {
-      if (payload.timeline && payload.timeline.length > 0) {
-        combined[tradeId] = payload.timeline;
-      }
+      combined[tradeId] = mergeTradeTimelineEvents(
+        publicTimelines[tradeId],
+        payload.timeline,
+        isAdmin || isEffectiveVip
+      );
     });
     return combined;
-  }, [publicTimelines, vipPayloads]);
+  }, [publicTimelines, vipPayloads, isAdmin, isEffectiveVip]);
 
   const subscribePublicTradeTimeline = useCallback((tradeId: string) => {
     const path = `sharedTrades/${tradeId}/timeline`;
@@ -4131,15 +4204,17 @@ export default function App() {
           side: draft.side,
           orderType: orderTypeVal,
           timeframe: draft.timeframe,
-          entryPrice: 'VIP_LOCKED',
-          stopLoss: 'VIP_LOCKED',
-          ...(cleanTp1 ? { tp1: 'VIP_LOCKED' } : {}),
-          ...(cleanTp2 ? { tp2: 'VIP_LOCKED' } : {}),
+          entryPrice: VIP_LOCKED_TRADE_VALUE,
+          stopLoss: VIP_LOCKED_TRADE_VALUE,
+          tp1: VIP_LOCKED_TRADE_VALUE,
+          tp2: VIP_LOCKED_TRADE_VALUE,
           riskPct: draft.riskPct.slice(0, 16),
           status: 'ACTIVE',
           setupType: draft.setupType,
           notes: VIP_MASKED_NOTES,
           isVip: true,
+          snapshotUrl: null,
+          outcomeImageUrl: null,
           likesCount: 0,
           copiedCount: 0,
           timelineCount: 1,
@@ -4399,14 +4474,14 @@ export default function App() {
         batch.update(doc(db, 'sharedTrades', trade.id), {
           orderType: updates.orderType,
           setupType: updates.setupType,
-          entryPrice: 'VIP_LOCKED',
-          stopLoss: 'VIP_LOCKED',
-          tp1: cleanTp1 ? 'VIP_LOCKED' : deleteField(),
-          tp2: cleanTp2 ? 'VIP_LOCKED' : deleteField(),
+          entryPrice: VIP_LOCKED_TRADE_VALUE,
+          stopLoss: VIP_LOCKED_TRADE_VALUE,
+          tp1: VIP_LOCKED_TRADE_VALUE,
+          tp2: VIP_LOCKED_TRADE_VALUE,
           riskPct: updates.riskPct.slice(0, 16),
           notes: VIP_MASKED_NOTES,
-          snapshotUrl: deleteField(),
-          outcomeImageUrl: deleteField(),
+          snapshotUrl: null,
+          outcomeImageUrl: null,
           isVip: true,
           timelineCount: nextCount,
           ...statusResetFields,
@@ -4460,9 +4535,6 @@ export default function App() {
             : {}),
           createdAt: serverTimestamp(),
         });
-        if (trade.isVip) {
-          batch.delete(doc(db, 'vipPayloads', trade.id));
-        }
       }
       await batch.commit();
       if (updates.resetToActive || (nextStatus !== 'CLOSED_WIN' && nextStatus !== 'CLOSED_LOSS')) {
@@ -4940,9 +5012,11 @@ export default function App() {
     try {
       const batch = writeBatch(db);
       batch.delete(doc(db, 'sharedTrades', trade.id));
-      if (trade.isVip) {
-        batch.delete(doc(db, 'vipPayloads', trade.id));
-      }
+      batch.delete(doc(db, 'vipPayloads', trade.id));
+      batch.set(doc(db, 'deletedTradeIds', trade.id), {
+        tradeId: trade.id,
+        deletedAt: serverTimestamp(),
+      });
       await batch.commit();
       showToast('Removed shared trade');
     } catch (err) {
@@ -5103,15 +5177,17 @@ export default function App() {
           side: draft.side,
           orderType: orderTypeVal,
           timeframe: draft.timeframe,
-          entryPrice: 'VIP_LOCKED',
-          stopLoss: 'VIP_LOCKED',
-          ...(cleanTp1 ? { tp1: 'VIP_LOCKED' } : {}),
-          ...(cleanTp2 ? { tp2: 'VIP_LOCKED' } : {}),
+          entryPrice: VIP_LOCKED_TRADE_VALUE,
+          stopLoss: VIP_LOCKED_TRADE_VALUE,
+          tp1: VIP_LOCKED_TRADE_VALUE,
+          tp2: VIP_LOCKED_TRADE_VALUE,
           riskPct: (draft.riskPct || 'Off').slice(0, 16),
           status: 'ACTIVE',
           setupType: draft.setupType,
           notes: VIP_MASKED_NOTES,
           isVip: true,
+          snapshotUrl: null,
+          outcomeImageUrl: null,
           telegramTarget: resolvedTarget,
           ...draftAutoFlags,
           likesCount: 0,
