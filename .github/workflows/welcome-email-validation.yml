@@ -21,10 +21,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -39,14 +39,15 @@ jobs:
       - name: Install root dependencies from lockfile
         run: npm ci
 
-      - name: Install Functions dependencies from lockfile
+      - name: Install Functions dependencies before type-checking
         run: npm ci --prefix functions
 
       - name: Report CI runtime and Firebase CLI versions
         run: |
           node --version
+          npm --version
           java -version
-          npm ls firebase-tools --depth=0
+          ./node_modules/.bin/firebase --version
 
       - name: Run welcome-email unit tests
         run: npm run test:welcome
