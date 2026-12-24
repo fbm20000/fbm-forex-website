@@ -6,11 +6,14 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "build": "npm run build:functions && vite build",
+    "build:functions": "npm --prefix functions run build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "eslint firestore.rules && tsc --noEmit && tsc --noEmit -p api/tsconfig.json",
+    "lint": "eslint firestore.rules && tsc --noEmit && tsc --noEmit -p api/tsconfig.json && npm --prefix functions run typecheck",
     "test": "npm run test:unit && npm run test:rules",
+    "test:welcome": "node --import tsx --test functions/test/welcomeEmail.test.ts",
+    "test:welcome:emulator": "firebase emulators:exec --only firestore --project demo-fbm-rules \"node --import tsx --test functions/test/welcomeEmail.emulator.test.ts\"",
     "test:unit": "node --import tsx --test \"server/shared/**/*.test.ts\" \"src/**/*.test.ts\"",
     "test:rules": "firebase emulators:exec --only firestore --project demo-fbm-rules \"node --import tsx --test tests/firestore.rules.test.ts\""
   },

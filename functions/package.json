@@ -1,0 +1,21 @@
+{
+  "name": "fbm-forex-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json"
+  },
+  "dependencies": {
+    "firebase-admin": "14.6.0",
+    "firebase-functions": "7.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.14.0",
+    "typescript": "5.9.3"
+  }
+}
