@@ -114,3 +114,112 @@ The two HIGH findings above have been addressed in the local worktree:
 Focused Telegram dispatch and website-visibility tests passed (14/14), as did lint, TypeScript checks, build, and `git diff --check`. Firestore rules tests could not start because the installed Firebase CLI requires JDK 25 and only JDK 21 is available. The emulator was not started; no live Firebase, Telegram, migration, or deployment operation was performed.
 
 Legacy records with missing or malformed classification, or VIP records without the complete public mask, are intentionally excluded from public website reads. No data migration was performed. Authorized owner/active-VIP reads continue through the privileged path, but legacy records remain subject to their existing data quality and payload availability.
+
+## Owner Telegram Delivery Outbox
+
+**Date:** 2026-12-29
+
+**Scope:** Read-only source review of the owner completion transaction, pending delivery outbox, scheduler claim/settle flow, Firestore rules, public/VIP routing, and focused unit tests. No Firebase connection, production rules deployment, Telegram call, or message was used.
+
+### External-send ambiguity
+
+Telegram does not provide an external-send idempotency key for this trade-alert flow. A successful Telegram send followed by a lost response, timeout, or network failure is therefore ambiguous.
+
+- **Lost alert:** The Telegram API may not have accepted the message, but the client/server response was lost. The delivery is marked UNKNOWN and is intentionally not retried.
+- **Duplicate alert:** The Telegram API may have accepted and sent the message, but the response was lost. Retrying UNKNOWN could send the same trade outcome again.
+
+The current policy chooses at-most-once external delivery for ambiguous outcomes: UNKNOWN is terminal and never automatically retried. This avoids duplicate trade alerts, but it can leave a completed trade without its Telegram outcome alert. This limitation cannot be eliminated without a Telegram API idempotency mechanism or a separate reconciliation process that can prove external send status.
+
+### Confirmed protections
+
+- Owner completion persists the trade status/timeline and a PENDING `tradeAlertDeliveries/{eventId}` record in the same web Firestore transaction.
+- Owner direct API dispatch uses the PENDING record's `schedulerEventId`, claims it atomically to SENDING, sends, then settles SENT/FAILED/PENDING/UNKNOWN.
+- Scheduler pending-delivery queries are independent of the trade remaining ACTIVE. A CLOSED_WIN PENDING delivery remains recoverable.
+- Claim transactions read the delivery and tombstone, set SENDING with a lease, and return a claim only to the winning worker.
+- Active leases block concurrent owner/scheduler claims. Expired leases become UNKNOWN and are not retried.
+- UNKNOWN records are excluded from PENDING queries and never automatically retried.
+- Explicit retryable HTTP failures become PENDING with retryAt. Permanent failures become FAILED and do not loop.
+- Existing public/VIP target-channel routing and VIP masking are unchanged.
+- Owner event IDs are stable for the milestone and updatedAt. Scheduler event IDs remain unchanged.
+- Owner and scheduler completion status/updatedAt comparisons prevent the other path from applying a stale completion after one path wins.
+- The owner direct dispatch now includes schedulerEventId even for TP1 completions, so TP1 direct dispatch claims the same PENDING record and scheduler skips it.
+
+### Remaining limitations
+
+- Firestore emulator transaction concurrency was not runtime-tested locally because JDK 21 is installed and the Firebase CLI requires JDK 25.
+- Concurrent claim tests use deterministic lock harnesses; they prove the one-winner control flow but do not replace a real concurrent Firestore transaction emulator.
+- The rules test suite does not currently contain tradeAlertDeliveries unauthorized-create/update/delete/settlement cases.
+- A real Telegram response-loss scenario cannot be proven exactly-once or exactly-zero without Telegram API idempotency.
+- A PENDING owner delivery can remain if the owner browser never reaches the API; scheduler recovery is available only if the PENDING record exists and the scheduler runs.
+
+### JDK 25 emulator validation plan
+
+1. Install/use Temurin JDK 25 without changing production configuration.
+2. Start only the Firestore emulator with demo project `demo-fbm-rules`.
+3. Use a temporary emulator config containing one Firestore entry:
+   - database `(default)`
+   - rules `firestore.rules`
+4. Run `npm run test:rules`.
+5. Add/execute tradeAlertDeliveries rules cases for anonymous and regular-user create/update/delete/read/settlement denial, owner create success, owner read/update/delete denial, and server Admin SDK bypass behavior.
+6. Confirm the emulator loaded `firestore.rules`; fail immediately if the emulator warns that rules were not found or that all reads/writes are allowed.
+7. Do not use the production project ID or production credentials.
+
+## Final Pre-Push Security and Regression Audit
+
+**Date:** 2026-12-29
+
+**Scope:** Read-only review of the current local worktree, complete tracked diff, Telegram/privacy paths, bot separation, watchdog behavior, single-target TP logic, owner/scheduler completion, durable delivery outbox, emulator tests, and current Git state. No production Firebase access, Telegram message, deployment, commit, push, or data change was performed.
+
+| # | Severity | File | Lines | Vulnerability | Confidence |
+|---|----------|------|-------|---------------|------------|
+| 1 | 🟠 HIGH | `server/shared/tradeTriggerScheduler.ts`; `api/dispatch-alerts.ts`; `netlify/functions/dispatch-alerts.ts` | `853-920`; `44-70`; `43-69` | Telegram external-send ambiguity remains. A lost response may mean the alert was sent or not sent. UNKNOWN is intentionally terminal to avoid duplicate alerts, so an alert can be lost. | 10/10 |
+| 2 | 🟡 MEDIUM | repository-wide bot configuration | `.env.example:16`; source search | Exact `@FBMForexAssistantBot` account identity cannot be confirmed from repository source. `TELEGRAM_BOT_USERNAME` is environment-configured; the exact bot name is absent from source. | 9/10 |
+| 3 | 🟡 MEDIUM | `src/utils/shareCardCanvas.ts` | `168-198` | Closed share-card canvas status remains `CLOSED WIN` for single-target FULL TP because the renderer has no outcome hint/timeline context. Website timeline/status labels show FULL TP HIT, but share-card PNG may not. | 9/10 |
+| 4 | 🟡 MEDIUM | `server/shared/tradeTriggerScheduler.test.ts`; `src/utils/tradeCompletionClaim.test.ts` | completion race tests | Owner/scheduler completion races use deterministic status/updatedAt harnesses, not a real concurrent Firestore completion transaction emulator. Real delivery claim concurrency is emulator-tested. | 9/10 |
+| 5 | ⚪ LOW | session temporary files; generated logs | outside repository; `firestore-debug.log` | Emulator generated ignored `firestore-debug.log`; temporary single-database config/MSI/ZIP/log remain outside the repository session files. No tracked temporary config remains. | 10/10 |
+
+### Confirmed protections
+
+- Owner and scheduler completion paths share status/updatedAt comparisons and tombstone checks.
+- Owner completion transaction creates trade status/timeline and PENDING delivery atomically.
+- Owner direct API and scheduler both claim the same PENDING delivery with PENDING→SENDING transaction.
+- Only the winning claim worker can send.
+- Active SENDING lease blocks another claim.
+- Expired SENDING lease becomes UNKNOWN and is never retried.
+- UNKNOWN is never automatically claimed.
+- Explicit retryable HTTP failures return PENDING with retryAt.
+- Permanent failures become FAILED.
+- CLOSED_WIN PENDING delivery remains recoverable after the trade closes.
+- Tombstoned trades are blocked before and after claim.
+- Public/VIP target routing remains FREE_ONLY/VIP_ONLY.
+- VIP custom images are retained for VIP and replaced with generated public cards/text-only public fallback.
+- Public teaser text uses approved public fields and does not include private notes, entry, SL, TP, or VIP timeline details.
+- Watchdog sends monitoring reports only to the owner's linked private Telegram account.
+- Exact public and VIP channel IDs are source-configured; `TELEGRAM_VIP_CHAT_ID_2` exists only in `.env.example` and is not referenced by source.
+- Single-target live monitoring emits internal TP2_HIT, scheduler emits FULL_TP_HIT, and the website timeline/status labels FULL TP HIT.
+- Two-target TP1→TP2 behavior remains intact.
+- SL priority and pending LIMIT behavior remain covered by unit tests.
+- Real named-database Admin SDK delivery emulator tests passed 8/8.
+- Rules emulator suite passed 12/12 under JDK 25.
+- Full unit suite passed 143/143.
+- Lint, root TypeScript, Functions typecheck, build, and diff check passed.
+
+### Remaining limitations
+
+- Telegram external-send ambiguity cannot be eliminated without Telegram API idempotency or a reconciliation process that proves external send status.
+- Exact `@FBMForexAssistantBot` account identity cannot be confirmed from repository source.
+- Real owner/scheduler completion transaction concurrency was not emulator-tested; completion races use deterministic harnesses.
+- Share-card canvas closed status has no outcome hint/timeline context and remains CLOSED WIN for single-target FULL TP.
+- Current shell Java is 21; the emulator process used JDK 25. JDK 25 target remains extracted and verified.
+- A PENDING owner delivery can remain if the browser never reaches the owner API; scheduler recovery is available only when the PENDING record exists and scheduler runs.
+
+### Push readiness
+
+Current changes are safe to prepare for push from local source/test evidence, with known limitations:
+
+- External Telegram ambiguity remains.
+- Exact bot account identity remains external/unconfirmed.
+- Real completion transaction concurrency remains harness-only.
+- Share-card canvas closed single-target display remains CLOSED WIN.
+
+No critical source defect was found in the current owner/scheduler claim architecture, rules, tombstone, routing, or privacy paths.
