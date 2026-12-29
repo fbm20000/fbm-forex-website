@@ -3,11 +3,13 @@ import test from 'node:test';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   buildTradeTriggerPlan,
+  claimPendingDelivery,
   parseTrade,
   queueTrigger,
   resolveTradeTriggerDeliveryOutcome,
   sendPendingDeliveries,
   triggerEventId,
+  settleOwnerDelivery,
   type TriggerTrade,
 } from './tradeTriggerScheduler.js';
 import type { DispatchPayload } from './telegram.js';
@@ -57,6 +59,18 @@ test('builds the same stop-loss, TP1, and TP2 outcomes as the live trade rules',
   assert.equal(tp2?.status, 'CLOSED_WIN');
   assert.equal(tp2?.outcomeHint, 'TP2_HIT');
   assert.equal(tp2?.partialPips, 100);
+});
+
+test('a single-target trade closes directly at the full target', () => {
+  const singleTarget = { ...trade, tp2: undefined };
+  const plan = buildTradeTriggerPlan(singleTarget, 1.1101);
+  assert.equal(plan?.trigger, 'TP2_HIT');
+  assert.equal(plan?.status, 'CLOSED_WIN');
+  assert.equal(plan?.outcomeHint, 'FULL_TP_HIT');
+  assert.equal(plan?.timelineKind, 'CLOSED_WIN');
+  assert.equal(plan?.partialPips, undefined);
+  assert.equal(plan?.resultPips, 101);
+  assert.match(plan?.notes ?? '', /Full target hit/);
 });
 
 test('handles breakeven stop-outs, limit fills, and per-trigger alert settings', () => {
@@ -151,6 +165,7 @@ test('skips all scheduler writes for tombstoned public and VIP trades', async ()
         doc: (id) => createReference(`${path}/${name}/${id}`),
       }),
     });
+
     const transaction: TestTransaction = {
       get: async (reference) => {
         reads.push(reference.path);
@@ -184,6 +199,448 @@ test('skips all scheduler writes for tombstoned public and VIP trades', async ()
     assert.deepEqual(reads, [`deletedTradeIds/${tombstonedTrade.id}`]);
     assert.deepEqual(writes, []);
   }
+});
+
+test('existing delivery prevents a duplicate scheduler completion event', async () => {
+  interface TestReference {
+    path: string;
+    collection(name: string): {
+      doc(id: string): TestReference;
+    };
+  }
+  interface TestSnapshot {
+    exists: boolean;
+    get(field: string): unknown;
+  }
+  interface TestTransaction {
+    get(reference: TestReference): Promise<TestSnapshot>;
+    update(reference: TestReference, data: unknown): void;
+    set(reference: TestReference, data: unknown): void;
+    create(reference: TestReference, data: unknown): void;
+  }
+  const plan = buildTradeTriggerPlan(trade, 1.1201);
+  assert.ok(plan);
+  const eventId = triggerEventId(trade, plan);
+  const createReference = (path: string): TestReference => ({
+    path,
+    collection: (name) => ({
+      doc: (id) => createReference(`${path}/${name}/${id}`),
+    }),
+  });
+
+  const writes: string[] = [];
+  const transaction: TestTransaction = {
+    get: async (reference) => ({
+      exists:
+        reference.path === 'sharedTrades/trade-1' ||
+        reference.path === `tradeAlertDeliveries/${eventId}`,
+      get: (field) =>
+        reference.path === 'sharedTrades/trade-1'
+          ? field === 'status'
+            ? 'ACTIVE'
+            : field === 'updatedAt'
+              ? 1
+              : undefined
+          : undefined,
+    }),
+    update: (reference) => writes.push(`update:${reference.path}`),
+    set: (reference) => writes.push(`set:${reference.path}`),
+    create: (reference) => writes.push(`create:${reference.path}`),
+  };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) => createReference(`${name}/${id}`),
+    }),
+    runTransaction: <T>(
+      callback: (tx: TestTransaction) => Promise<T>
+    ) => callback(transaction),
+  } as unknown as Firestore;
+  const queued = await queueTrigger(
+    fakeFirestore,
+    trade,
+    plan,
+    1.1201,
+    1,
+    2
+  );
+  assert.equal(queued, false);
+  assert.deepEqual(writes, []);
+});
+
+test('owner delivery success, explicit retryable failure, and ambiguous network settle safely', async () => {
+  const updates: Record<string, unknown>[] = [];
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) =>
+        name === 'deletedTradeIds'
+          ? { path: `deletedTradeIds/${id}` }
+          : deliveryRef,
+    }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ) =>
+      callback({
+        get: async () => ({
+          exists: true,
+          get: (field) => field === 'status' ? 'SENDING' : undefined,
+        }),
+        update: (_reference, value) => updates.push(value),
+      }),
+  } as unknown as Firestore;
+
+  await settleOwnerDelivery(
+    fakeFirestore,
+    'owner-event',
+    1,
+    1,
+    2,
+    { telegramStatus: 'sent', vipTelegramStatus: 'not_configured' }
+  );
+  assert.equal(updates.at(-1)?.status, 'SENT');
+  await settleOwnerDelivery(
+    fakeFirestore,
+    'owner-event',
+    1,
+    1,
+    2,
+    {
+      telegramStatus: 'failed',
+      vipTelegramStatus: 'not_configured',
+      telegramError: 'Telegram API returned HTTP 503.',
+    }
+  );
+  assert.equal(updates.at(-1)?.status, 'PENDING');
+  assert.equal(updates.at(-1)?.retryable, true);
+  await settleOwnerDelivery(
+    fakeFirestore,
+    'owner-event',
+    1,
+    1,
+    2,
+    {
+      telegramStatus: 'failed',
+      vipTelegramStatus: 'not_configured',
+      telegramError: 'fetch failed: network timeout',
+    }
+  );
+  assert.equal(updates.at(-1)?.status, 'UNKNOWN');
+  assert.equal(updates.at(-1)?.retryable, false);
+});
+
+test('expired SENDING lease becomes UNKNOWN and cannot be claimed', async () => {
+  const updates: Record<string, unknown>[] = [];
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  const state = {
+    status: 'SENDING',
+    attempts: 1,
+    leaseUntil: 9,
+    retryAt: 0,
+    createdAt: 1,
+    payload: {
+      alertType: 'TRADE',
+      tradeId: 'trade-1',
+      symbol: 'EUR/USD',
+      side: 'BUY',
+    },
+  };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) =>
+        name === 'deletedTradeIds'
+          ? { path: `deletedTradeIds/${id}` }
+          : deliveryRef,
+    }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          data(): Record<string, unknown>;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ) =>
+      callback({
+        get: async (reference) => ({
+          exists: reference.path === deliveryRef.path,
+          data: () => ({ ...state }),
+          get: (field) =>
+            reference.path === deliveryRef.path
+              ? state[field as keyof typeof state]
+              : undefined,
+        }),
+        update: (_reference, value) => updates.push(value),
+      }),
+  } as unknown as Firestore;
+
+  const claimed = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  assert.equal(claimed, null);
+  assert.equal(updates.at(-1)?.status, 'UNKNOWN');
+  assert.equal(updates.at(-1)?.retryable, false);
+});
+
+test('UNKNOWN delivery is never claimed for retry', async () => {
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  let updateCount = 0;
+  const fakeFirestore = {
+    collection: () => ({ doc: () => deliveryRef }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          data(): Record<string, unknown>;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ) =>
+      callback({
+        get: async () => ({
+          exists: true,
+          data: () => ({
+            status: 'UNKNOWN',
+            attempts: 1,
+            retryAt: 0,
+            createdAt: 1,
+            payload: {},
+          }),
+          get: (field) =>
+            field === 'status'
+              ? 'UNKNOWN'
+              : field === 'attempts'
+                ? 1
+                : field === 'retryAt'
+                  ? 0
+                  : field === 'createdAt'
+                    ? 1
+                    : undefined,
+        }),
+        update: () => {
+          updateCount += 1;
+        },
+      }),
+  } as unknown as Firestore;
+
+  const claimed = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  assert.equal(claimed, null);
+  assert.equal(updateCount, 0);
+});
+
+test('owner claim first leaves scheduler with no claim', async () => {
+  const state = {
+    status: 'PENDING',
+    attempts: 0,
+    leaseUntil: 0,
+    retryAt: 0,
+    createdAt: 1,
+    payload: {
+      alertType: 'TRADE',
+      tradeId: 'trade-1',
+      symbol: 'EUR/USD',
+      side: 'BUY',
+    },
+  };
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) =>
+        name === 'deletedTradeIds'
+          ? { path: `deletedTradeIds/${id}` }
+          : deliveryRef,
+    }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          data(): Record<string, unknown>;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ) =>
+      callback({
+        get: async (reference) => ({
+          exists: reference.path === deliveryRef.path,
+          data: () => ({ ...state }),
+          get: (field) =>
+            reference.path === deliveryRef.path
+              ? state[field as keyof typeof state]
+              : undefined,
+        }),
+        update: (_reference, value) => {
+          if (typeof value.status === 'string') state.status = value.status;
+          if (typeof value.attempts === 'number') state.attempts = value.attempts;
+          if (typeof value.leaseUntil === 'number')
+            state.leaseUntil = value.leaseUntil;
+        },
+      }),
+  } as unknown as Firestore;
+
+  const ownerClaim = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  const schedulerClaim = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  assert.ok(ownerClaim);
+  assert.equal(schedulerClaim, null);
+  assert.equal(state.status, 'SENDING');
+  assert.equal(state.attempts, 1);
+});
+
+test('scheduler claim first leaves owner with no claim', async () => {
+  const state = {
+    status: 'PENDING',
+    attempts: 0,
+    leaseUntil: 0,
+    retryAt: 0,
+    createdAt: 1,
+    payload: {
+      alertType: 'TRADE',
+      tradeId: 'trade-1',
+      symbol: 'EUR/USD',
+      side: 'BUY',
+    },
+  };
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) =>
+        name === 'deletedTradeIds'
+          ? { path: `deletedTradeIds/${id}` }
+          : deliveryRef,
+    }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          data(): Record<string, unknown>;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ) =>
+      callback({
+        get: async (reference) => ({
+          exists: reference.path === deliveryRef.path,
+          data: () => ({ ...state }),
+          get: (field) =>
+            reference.path === deliveryRef.path
+              ? state[field as keyof typeof state]
+              : undefined,
+        }),
+        update: (_reference, value) => {
+          if (typeof value.status === 'string') state.status = value.status;
+          if (typeof value.attempts === 'number') state.attempts = value.attempts;
+          if (typeof value.leaseUntil === 'number')
+            state.leaseUntil = value.leaseUntil;
+        },
+      }),
+  } as unknown as Firestore;
+
+  const schedulerClaim = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  const ownerClaim = await claimPendingDelivery(
+    fakeFirestore,
+    deliveryRef as never,
+    10
+  );
+  assert.ok(schedulerClaim);
+  assert.equal(ownerClaim, null);
+  assert.equal(state.status, 'SENDING');
+  assert.equal(state.attempts, 1);
+});
+
+test('concurrent owner and scheduler claims have only one winner', async () => {
+  const state = {
+    status: 'PENDING',
+    attempts: 0,
+    leaseUntil: 0,
+    retryAt: 0,
+    createdAt: 1,
+    payload: {
+      alertType: 'TRADE',
+      tradeId: 'trade-1',
+      symbol: 'EUR/USD',
+      side: 'BUY',
+    },
+  };
+  let transactionLocked = false;
+  const deliveryRef = { path: 'tradeAlertDeliveries/owner-event' };
+  const fakeFirestore = {
+    collection: (name: string) => ({
+      doc: (id: string) =>
+        name === 'deletedTradeIds'
+          ? { path: `deletedTradeIds/${id}` }
+          : deliveryRef,
+    }),
+    runTransaction: async <T>(
+      callback: (transaction: {
+        get(reference: typeof deliveryRef): Promise<{
+          exists: boolean;
+          data(): Record<string, unknown>;
+          get(field: string): unknown;
+        }>;
+        update(reference: typeof deliveryRef, value: Record<string, unknown>): void;
+      }) => Promise<T>
+    ): Promise<T | null> => {
+      if (transactionLocked) return null;
+      transactionLocked = true;
+      try {
+        return await callback({
+          get: async (reference) => ({
+            exists: reference.path === deliveryRef.path,
+            data: () => ({ ...state }),
+            get: (field) =>
+              reference.path === deliveryRef.path
+                ? state[field as keyof typeof state]
+                : undefined,
+          }),
+          update: (_reference, value) => {
+            if (typeof value.status === 'string') state.status = value.status;
+            if (typeof value.attempts === 'number') state.attempts = value.attempts;
+            if (typeof value.leaseUntil === 'number')
+              state.leaseUntil = value.leaseUntil;
+          },
+        });
+      } finally {
+        transactionLocked = false;
+      }
+    },
+  } as unknown as Firestore;
+
+  const [ownerClaim, schedulerClaim] = await Promise.all([
+    claimPendingDelivery(fakeFirestore, deliveryRef as never, 10),
+    claimPendingDelivery(fakeFirestore, deliveryRef as never, 10),
+  ]);
+  assert.equal(
+    Number(Boolean(ownerClaim)) + Number(Boolean(schedulerClaim)),
+    1
+  );
+  assert.equal(state.status, 'SENDING');
+  assert.equal(state.attempts, 1);
 });
 
 function createPendingDeliveryHarness({
@@ -346,6 +803,34 @@ test('dispatches non-deleted public and VIP deliveries normally', async () => {
   }
 });
 
+test('CLOSED_WIN owner delivery remains recoverable after the trade closes', async () => {
+  const { firestore, deliveryData } = createPendingDeliveryHarness({
+    isVip: false,
+  });
+  const payload = deliveryData.payload as Record<string, unknown>;
+  payload.status = 'CLOSED_WIN';
+  payload.outcomeHint = 'FULL_TP_HIT';
+  let dispatchCount = 0;
+
+  const sent = await sendPendingDeliveries(firestore, 2_000, async () => {
+    dispatchCount += 1;
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        telegramStatus: 'sent',
+        vipTelegramStatus: 'skipped',
+      },
+    };
+  });
+
+  assert.equal(sent, 1);
+  assert.equal(dispatchCount, 1);
+  assert.equal(deliveryData.status, 'SENT');
+  assert.equal(payload.status, 'CLOSED_WIN');
+  assert.equal(payload.outcomeHint, 'FULL_TP_HIT');
+});
+
 test('changed trade levels create a new idempotent trigger event without requiring edit counters', () => {
   const plan = buildTradeTriggerPlan(trade, 1.0899);
   assert.ok(plan);
@@ -403,4 +888,18 @@ test('retries only explicit safe failures and records partial and uncertain deli
   );
   assert.equal(unknown.status, 'UNKNOWN');
   assert.equal(unknown.retryable, false);
+
+  const permanent = resolveTradeTriggerDeliveryOutcome(
+    {
+      telegramStatus: 'failed',
+      vipTelegramStatus: 'not_configured',
+      telegramError: 'Telegram API returned HTTP 400.',
+      telegramRetryable: false,
+    },
+    1,
+    10_000,
+    10_001
+  );
+  assert.equal(permanent.status, 'FAILED');
+  assert.equal(permanent.retryable, false);
 });

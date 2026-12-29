@@ -21,6 +21,7 @@ export default {
       const rawResultParam = url.searchParams.get('resultPips');
       const rawPartialParam = url.searchParams.get('partialPips');
       const rawFloatingParam = url.searchParams.get('floatingPips');
+      const outcomeHint = url.searchParams.get('outcomeHint') || undefined;
       const rawResult = rawResultParam !== null ? Number(rawResultParam) : undefined;
       const rawPartial = rawPartialParam !== null ? Number(rawPartialParam) : undefined;
       const rawFloating =
@@ -46,6 +47,12 @@ export default {
             ? rawFloating
             : undefined,
         isVip,
+        ...(outcomeHint === 'FULL_TP_HIT' ||
+        outcomeHint === 'TP2_HIT' ||
+        outcomeHint === 'BREAKEVEN' ||
+        outcomeHint === 'MANUAL_CLOSE'
+          ? { outcomeHint }
+          : {}),
       });
 
       return new Response(new Uint8Array(buffer), {

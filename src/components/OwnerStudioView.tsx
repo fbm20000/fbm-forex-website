@@ -90,6 +90,7 @@ import {
   uploadChartImageToStorage,
 } from '../utils/forexMath';
 import {
+  getClosedOutcomeLabel,
   getDisplayTradeStatus,
   isTradeRunningInProfit,
 } from '../utils/tradeStatus';
@@ -823,9 +824,7 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
           t.status === 'CLOSED_LOSS') &&
         t.updatedAt >= cutoffMs
     );
-    const wins = settled.filter(
-      (t) => t.status === 'TP1_HIT' || t.status === 'CLOSED_WIN'
-    ).length;
+    const wins = settled.filter((t) => t.status === 'CLOSED_WIN').length;
     const losses = settled.filter((t) => t.status === 'CLOSED_LOSS').length;
     const netPips = settled.reduce(
       (sum, t) => sum + (t.partialPips ?? 0) + (t.resultPips ?? 0),
@@ -935,8 +934,15 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         banked !== undefined
           ? Math.max(0, Number((totalPips - banked).toFixed(1)))
           : totalPips;
-      outcomeHint = 'TP2_HIT';
-      note = `TP2 hit near ${metrics.formattedPrice}.`;
+      const hasValidTp2 =
+        typeof trade.tp2 === 'string' &&
+        trade.tp2.trim() &&
+        Number.isFinite(Number(trade.tp2.replace(/,/g, '').trim())) &&
+        Number(trade.tp2.replace(/,/g, '').trim()) > 0;
+      outcomeHint = hasValidTp2 ? 'TP2_HIT' : 'FULL_TP_HIT';
+      note = hasValidTp2
+        ? `TP2 hit near ${metrics.formattedPrice}.`
+        : `Full target hit near ${metrics.formattedPrice}.`;
     } else if (trigger === 'TP1_HIT') {
       targetStatus = 'TP1_HIT';
       partialVal = Number(Math.max(0, metrics.floatingPips).toFixed(1));
@@ -1720,7 +1726,10 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const statusText = (status: TradeStatus) => {
+  const statusText = (
+    status: TradeStatus,
+    timelineEvents: TradeTimelineEvent[]
+  ) => {
     switch (status) {
       case 'ACTIVE':
         return { label: 'Active Setup', cls: 'text-[#3B82F6]' };
@@ -1729,6 +1738,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
       case 'TP1_HIT':
         return { label: 'TP1 Secured', cls: 'text-[#10B981]' };
       case 'CLOSED_WIN':
+        const outcome = getClosedOutcomeLabel(timelineEvents);
+        if (outcome === 'FULL_TP_HIT') {
+          return { label: 'Full TP Hit', cls: 'text-[#10B981]' };
+        }
+        if (outcome === 'TP2_HIT') {
+          return { label: 'TP2 Hit / Full TP', cls: 'text-[#10B981]' };
+        }
         return { label: 'Closed Win', cls: 'text-[#10B981]' };
       case 'CLOSED_LOSS':
         return { label: 'Stopped Out', cls: 'text-[#EF4444]' };
@@ -2282,7 +2298,11 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                       metrics.trigger === 'SL_HIT'
                         ? 'Stop Loss Touched'
                         : metrics.trigger === 'TP2_HIT'
-                        ? 'TP2 Target Reached'
+                        ? typeof trade.tp2 === 'string' &&
+                          Number.isFinite(Number(trade.tp2.replace(/,/g, '').trim())) &&
+                          Number(trade.tp2.replace(/,/g, '').trim()) > 0
+                          ? 'TP2 Target Reached'
+                          : 'Full Target Reached'
                         : metrics.trigger === 'TP1_HIT'
                         ? 'TP1 Target Reached'
                         : metrics.trigger === 'NEAR_TP2'
@@ -2387,7 +2407,8 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   );
                   const isRunningInProfit = isTradeRunningInProfit(trade, liveMetrics);
                   const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
-                  const st = statusText(effectiveStatus);
+                  const timelineEvents = tradeTimelines[trade.id] ?? [];
+                  const st = statusText(effectiveStatus, timelineEvents);
                   const isClosedTrade =
                     trade.status === 'CLOSED_WIN' || trade.status === 'CLOSED_LOSS';
                   const isClosedExpanded =
@@ -2486,7 +2507,6 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                   const isOutcome = outcomeTradeId === trade.id;
                   const isTimelineOpen = openOwnerTimelineId === trade.id;
                   const isConfirmDelete = confirmDeleteTradeId === trade.id;
-                  const timelineEvents = tradeTimelines[trade.id] ?? [];
                   const timelineBadgeCount = Math.max(
                     trade.timelineCount ?? 0,
                     timelineEvents.length
@@ -2652,7 +2672,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
                                 </span>
                               )}
                               {liveMetrics.trigger === 'TP2_HIT' && (
-                                <span className="text-[#10B981]">· TP2 Zone Reached</span>
+                                <span className="text-[#10B981]">
+                                  · {typeof trade.tp2 === 'string' &&
+                                  Number.isFinite(Number(trade.tp2.replace(/,/g, '').trim())) &&
+                                  Number(trade.tp2.replace(/,/g, '').trim()) > 0
+                                    ? 'TP2 Zone Reached'
+                                    : 'Full Target Reached'}
+                                </span>
                               )}
                               {liveMetrics.trigger === 'TP1_HIT' && (
                                 <span className="text-[#10B981]">· TP1 Zone Reached</span>
@@ -7108,6 +7134,13 @@ export const OwnerStudioView: React.FC<OwnerStudioViewProps> = ({
         trade={shareCardTrade}
         liveMetrics={shareCardLiveMetrics}
         recapData={shareCardPayload?.recapData ?? null}
+        closedOutcomeHint={
+          shareCardTrade?.status === 'CLOSED_WIN'
+            ? getClosedOutcomeLabel(
+                tradeTimelines[shareCardTrade.id] ?? []
+              ) ?? undefined
+            : undefined
+        }
       />
     </main>
   );

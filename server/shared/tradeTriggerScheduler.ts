@@ -15,6 +15,7 @@ import type {
 } from '../../src/types/trading.js';
 import { calculateLiveTradeMetrics } from '../../src/utils/liveTradeMetrics.js';
 import { isLiveQuoteFresh } from '../../src/utils/quoteFreshness.js';
+import { canApplyOwnerCompletion } from '../../src/utils/tradeCompletionClaim.js';
 import type { DispatchPayload } from './telegram.js';
 import { dispatchOwnerAlerts } from './telegram.js';
 import { OWNER_EMAIL } from './auth.js';
@@ -153,7 +154,7 @@ export interface TradeTriggerPlan {
   resultPips?: number;
   partialPips?: number;
   movedToBreakeven: boolean;
-  outcomeHint?: 'TP2_HIT' | 'BREAKEVEN';
+  outcomeHint?: 'FULL_TP_HIT' | 'TP2_HIT' | 'BREAKEVEN';
   floatingPips: number;
   formattedPrice: string;
 }
@@ -341,10 +342,13 @@ export function buildTradeTriggerPlan(
       plan.notes = `Stop Loss hit near ${metrics.formattedPrice}.`;
     }
   } else if (trigger === 'TP2_HIT') {
-    const banked =
-      typeof trade.partialPips === 'number'
-        ? Math.abs(trade.partialPips)
-        : undefined;
+    const tp2 = typeof trade.tp2 === 'string' && trade.tp2.trim()
+      ? Number(trade.tp2.replace(/,/g, ''))
+      : NaN;
+    const hasValidTp2 = Number.isFinite(tp2) && tp2 > 0;
+    const banked = hasValidTp2 && typeof trade.partialPips === 'number'
+      ? Math.abs(trade.partialPips)
+      : undefined;
     plan.status = 'CLOSED_WIN';
     plan.timelineKind = 'CLOSED_WIN';
     plan.resultPips =
@@ -352,8 +356,13 @@ export function buildTradeTriggerPlan(
         ? Math.max(0, cleanPips(Math.max(0, floatingPips) - banked))
         : Math.max(0, floatingPips);
     if (banked !== undefined) plan.partialPips = banked;
-    plan.outcomeHint = 'TP2_HIT';
-    plan.notes = `TP2 hit near ${metrics.formattedPrice}.`;
+    if (hasValidTp2) {
+      plan.outcomeHint = 'TP2_HIT';
+      plan.notes = `TP2 hit near ${metrics.formattedPrice}.`;
+    } else {
+      plan.outcomeHint = 'FULL_TP_HIT';
+      plan.notes = `Full target hit near ${metrics.formattedPrice}.`;
+    }
   } else if (trigger === 'TP1_HIT') {
     plan.status = 'TP1_HIT';
     plan.timelineKind = 'TP1_HIT';
@@ -490,15 +499,17 @@ export async function queueTrigger(
     if (
       !currentTrade.exists ||
       existingDelivery.exists ||
-      currentTrade.get('status') !== trade.status
+      !canApplyOwnerCompletion(
+        currentTrade.get('status'),
+        trade.status,
+        toMillis(currentTrade.get('updatedAt')) ??
+          toMillis(currentTrade.get('createdAt')) ??
+          0,
+        trade.updatedAtMs
+      )
     ) {
       return false;
     }
-    const currentUpdatedAt =
-      toMillis(currentTrade.get('updatedAt')) ??
-      toMillis(currentTrade.get('createdAt')) ??
-      0;
-    if (currentUpdatedAt !== trade.updatedAtMs) return false;
     if (trade.isVip && !currentVip?.exists) return false;
 
     const tradeUpdate: Record<string, unknown> = {
@@ -646,7 +657,7 @@ export function resolveTradeTriggerDeliveryOutcome(
   };
 }
 
-async function claimPendingDelivery(
+export async function claimPendingDelivery(
   firestore: Firestore,
   deliveryRef: DocumentReference,
   now: number
@@ -811,6 +822,7 @@ export async function sendPendingDeliveries(
               : `Telegram dispatcher returned HTTP ${dispatch.status}.`,
         };
       }
+
     } catch (error) {
       response = {
         telegramStatus: 'failed',
@@ -836,6 +848,75 @@ export async function sendPendingDeliveries(
     );
   }
   return sentCount;
+}
+
+export async function settleOwnerDelivery(
+  firestore: Firestore,
+  eventId: string,
+  attempts: number,
+  createdAt: number,
+  now: number,
+  outcome: Record<string, unknown>
+): Promise<void> {
+  const deliveryRef = firestore.collection(DELIVERIES).doc(eventId);
+  const telegramStatus = text(outcome.telegramStatus, 'not_configured');
+  const vipTelegramStatus = text(outcome.vipTelegramStatus, 'not_configured');
+  const telegramError = text(outcome.telegramError);
+  const vipTelegramError = text(outcome.vipTelegramError);
+  const error = [telegramError, vipTelegramError].filter(Boolean).join(' | ');
+  const anySent =
+    telegramStatus === 'sent' || vipTelegramStatus === 'sent';
+  const anyFailed =
+    telegramStatus === 'failed' || vipTelegramStatus === 'failed';
+  const allUnconfigured =
+    ['not_configured', 'skipped'].includes(telegramStatus) &&
+    ['not_configured', 'skipped'].includes(vipTelegramStatus);
+  const ambiguous =
+    /fetch|network|timeout|abort|ECONN|ENOTFOUND|socket/i.test(error);
+  const retryableHttp =
+    /HTTP (408|429|5\d\d)/i.test(error);
+  const baseOutcome =
+    anySent || anyFailed || allUnconfigured
+      ? resolveTradeTriggerDeliveryOutcome(
+          outcome,
+          attempts,
+          createdAt,
+          now
+        )
+      : {};
+  const update =
+    anySent || allUnconfigured
+      ? baseOutcome
+      : ambiguous
+        ? {
+            status: 'UNKNOWN',
+            retryable: false,
+            error:
+              'Telegram response was ambiguous after a network/timeout failure; it was not retried.',
+          }
+        : retryableHttp
+          ? {
+              status: 'PENDING',
+              retryable: true,
+              retryAt: now + RETRY_DELAYS_MS[0],
+              error,
+            }
+          : {
+              status: 'FAILED',
+              retryable: false,
+              error,
+            };
+  await firestore.runTransaction(async (transaction) => {
+    const delivery = await transaction.get(deliveryRef);
+    if (!delivery.exists || delivery.get('status') !== 'SENDING') return;
+    transaction.update(deliveryRef, {
+      ...update,
+      attempts,
+      lastAttemptAt: now,
+      leaseUntil: FieldValue.delete(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
 }
 
 async function markExpiredDeliveryLeases(

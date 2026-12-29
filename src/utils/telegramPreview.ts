@@ -6,7 +6,11 @@ export function escapeTelegramHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export type TradeAlertOutcomeHint = 'TP2_HIT' | 'BREAKEVEN' | 'MANUAL_CLOSE';
+export type TradeAlertOutcomeHint =
+  | 'FULL_TP_HIT'
+  | 'TP2_HIT'
+  | 'BREAKEVEN'
+  | 'MANUAL_CLOSE';
 
 export interface TradeAlertFormatInput {
   symbol: string;
@@ -137,6 +141,8 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
     const hasPositiveRunningPips = hasResult && input.resultPips! > 0;
     const isTp2Hit =
       input.status === 'CLOSED_WIN' && input.outcomeHint === 'TP2_HIT';
+    const isFullTpHit =
+      input.status === 'CLOSED_WIN' && input.outcomeHint === 'FULL_TP_HIT';
     const isBreakevenClose =
       input.status === 'CLOSED_WIN' && input.outcomeHint === 'BREAKEVEN';
     const isManualClose =
@@ -181,6 +187,11 @@ export function buildFormattedTradeAlert(input: TradeAlertFormatInput): {
       statusTitle = 'TP1 HIT';
       statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) hit TP1.`;
       statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) hit <b>TP1</b>.`;
+    } else if (isFullTpHit) {
+      badge = '✅';
+      statusTitle = 'FULL TP HIT';
+      statusSentencePlain = `${input.symbol} (${sideDisplay}, ${input.timeframe}) hit the full target. Trade closed in profit.`;
+      statusSentenceHtml = `${directionEmoji} <b>${escapeTelegramHtml(input.symbol)}</b> (${escapeTelegramHtml(sideDisplay)}, ${escapeTelegramHtml(input.timeframe)}) hit the <b>full target</b>. Trade closed in profit.`;
     } else if (isTp2Hit) {
       badge = '✅';
       statusTitle = 'TP2 HIT';
@@ -513,7 +524,9 @@ export function buildVipPublicTeaserAlert(input: VipPublicTeaserInput): {
       status === 'TP1_HIT'
         ? 'TP1 HIT'
         : status === 'CLOSED_WIN'
-        ? input.outcomeHint === 'TP2_HIT'
+        ? input.outcomeHint === 'FULL_TP_HIT'
+          ? 'FULL TP HIT'
+          : input.outcomeHint === 'TP2_HIT'
           ? 'TP2 HIT'
           : input.outcomeHint === 'BREAKEVEN'
           ? 'CLOSED AT BREAKEVEN'

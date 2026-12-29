@@ -26,7 +26,11 @@ import {
   type DispatchPayload,
 } from './server/shared/telegram.ts';
 import { handleMacroAlertRequest } from './server/shared/macroAlertScheduler.ts';
-import { getTradeTriggerSchedulerStatus } from './server/shared/tradeTriggerScheduler.ts';
+import {
+  claimPendingDelivery,
+  getTradeTriggerSchedulerStatus,
+  settleOwnerDelivery,
+} from './server/shared/tradeTriggerScheduler.ts';
 import { getTradeTriggerWatchdogStatus } from './server/shared/tradeTriggerWatchdog.ts';
 import { getRegisteredUserCount } from './server/shared/registeredUsers.ts';
 import { getFirebaseAdminFirestore } from './server/shared/firebaseAdmin.ts';
@@ -1029,9 +1033,25 @@ async function startServer(): Promise<void> {
       return;
     }
     const body = (req.body || {}) as DispatchPayload;
+    const eventId =
+      typeof body.schedulerEventId === 'string'
+        ? body.schedulerEventId
+        : undefined;
+    const firestore = eventId ? getFirebaseAdminFirestore() : undefined;
+    const claimed = eventId && firestore
+      ? await claimPendingDelivery(
+          firestore,
+          firestore.collection('tradeAlertDeliveries').doc(eventId),
+          Date.now()
+        )
+      : null;
+    if (eventId && !claimed) {
+      res.status(200).json({ ok: true, skipped: true });
+      return;
+    }
     const result = await dispatchOwnerAlerts({
       ownerUser,
-      body,
+      body: claimed?.payload ?? body,
       requestOriginMeta: {
         forwardedProto: String(req.headers['x-forwarded-proto'] || '')
           .split(',')[0]
@@ -1045,6 +1065,16 @@ async function startServer(): Promise<void> {
         protocol: req.protocol,
       },
     });
+    if (eventId && firestore && claimed) {
+      await settleOwnerDelivery(
+        firestore,
+        eventId,
+        claimed.attempts,
+        claimed.createdAt,
+        Date.now(),
+        result.body
+      );
+    }
     res.status(result.status).json(result.body);
   });
 

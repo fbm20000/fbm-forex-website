@@ -9,6 +9,11 @@ import {
   type DispatchPayload,
 } from '../../server/shared/telegram.ts';
 import { handleMacroAlertRequest } from '../../server/shared/macroAlertScheduler.ts';
+import {
+  claimPendingDelivery,
+  settleOwnerDelivery,
+} from '../../server/shared/tradeTriggerScheduler.ts';
+import { getFirebaseAdminFirestore } from '../../server/shared/firebaseAdmin.ts';
 
 export default async function handler(req: Request): Promise<Response> {
   if (new URL(req.url).searchParams.has('macro')) {
@@ -31,15 +36,40 @@ export default async function handler(req: Request): Promise<Response> {
   if (!parsed.ok) return parsed.response;
 
   const url = new URL(req.url);
+  const eventId =
+    typeof parsed.data.schedulerEventId === 'string'
+      ? parsed.data.schedulerEventId
+      : undefined;
+  const firestore = eventId ? getFirebaseAdminFirestore() : undefined;
+  const claimed = eventId && firestore
+    ? await claimPendingDelivery(
+        firestore,
+        firestore.collection('tradeAlertDeliveries').doc(eventId),
+        Date.now()
+      )
+    : null;
+  if (eventId && !claimed) {
+    return jsonResponse(200, { ok: true, skipped: true });
+  }
   const result = await dispatchOwnerAlerts({
     ownerUser,
-    body: parsed.data,
+    body: claimed?.payload ?? parsed.data,
     requestOriginMeta: {
       forwardedProto: req.headers.get('x-forwarded-proto') || undefined,
       host: req.headers.get('x-forwarded-host') || req.headers.get('host') || url.host,
       protocol: url.protocol.replace(':', ''),
     },
   });
+  if (eventId && firestore && claimed) {
+    await settleOwnerDelivery(
+      firestore,
+      eventId,
+      claimed.attempts,
+      claimed.createdAt,
+      Date.now(),
+      result.body
+    );
+  }
 
   return jsonResponse(result.status, result.body);
 }

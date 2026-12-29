@@ -680,6 +680,25 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
+    match /tradeAlertDeliveries/{eventId} {
+      allow create: if isAdmin()
+        && isValidId(eventId)
+        && incoming().eventId == eventId
+        && incoming().tradeId is string
+        && isValidId(incoming().tradeId)
+        && incoming().status == 'PENDING'
+        && incoming().attempts == 0
+        && incoming().retryable == false
+        && incoming().createdAt is timestamp
+        && incoming().expiresAt is timestamp
+        && incoming().updatedAt == request.time
+        && incoming().payload is map
+        && incoming().payload.alertType == 'TRADE'
+        && incoming().payload.tradeId == incoming().tradeId
+        && incoming().payload.schedulerEventId == eventId;
+      allow read, update, delete: if false;
+    }
+
     // 6. Shared Trades (Owner-Only Create/Edit/Delete; Public Read; Verified User Likes & Copies)
     match /sharedTrades/{tradeId} {
       allow get: if isValidId(tradeId)

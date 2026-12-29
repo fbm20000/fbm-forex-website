@@ -45,6 +45,7 @@ import { BeforeAfterChartSlider } from './BeforeAfterChartSlider';
 import { TradeTimelineList } from './TradeTimelineList';
 import { buildTraderJournalCsv } from '../utils/traderJournalExport';
 import {
+  getClosedOutcomeLabel,
   getDisplayTradeStatus,
   isTradeRunningInProfit,
 } from '../utils/tradeStatus';
@@ -401,7 +402,10 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
   ).length;
   const vipCount = classifiedTrades.filter((t) => t.isVip).length;
 
-  const formatStatus = (status: TradeStatus) => {
+  const formatStatus = (
+    status: TradeStatus,
+    timelineEvents: TradeTimelineEvent[]
+  ) => {
     switch (status) {
       case 'ACTIVE':
         return { label: 'Active Setup', cls: 'text-[#3B82F6]' };
@@ -410,6 +414,13 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
       case 'TP1_HIT':
         return { label: 'TP1 Secured', cls: 'text-[#10B981]' };
       case 'CLOSED_WIN':
+        const outcome = getClosedOutcomeLabel(timelineEvents);
+        if (outcome === 'FULL_TP_HIT') {
+          return { label: 'Full TP Hit', cls: 'text-[#10B981]' };
+        }
+        if (outcome === 'TP2_HIT') {
+          return { label: 'TP2 Hit / Full TP', cls: 'text-[#10B981]' };
+        }
         return { label: 'Closed Win', cls: 'text-[#10B981]' };
       case 'CLOSED_LOSS':
         return { label: 'Stopped Out', cls: 'text-[#EF4444]' };
@@ -894,21 +905,21 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
               );
               const isRunningInProfit = isTradeRunningInProfit(trade, liveMetrics);
               const effectiveStatus = getDisplayTradeStatus(trade, liveMetrics);
-              const st = formatStatus(effectiveStatus);
+              const canViewTimeline =
+                !trade.isVip || canAccessVipTimeline;
+              const timelineEvents = canViewTimeline
+                ? tradeTimelines[trade.id] ?? []
+                : [];
+              const st = formatStatus(effectiveStatus, timelineEvents);
               const isLockedVip = Boolean(trade.isVip && !trade.isUnlocked);
               const rr = isLockedVip ? null : computeRR(trade);
               const isCopied = copiedId === trade.id;
               const isCalcOpen = openCalcId === trade.id && !isLockedVip;
               const isJournalOpen = openJournalId === trade.id && !isLockedVip;
-              const canViewTimeline =
-                !trade.isVip || canAccessVipTimeline;
               const isTimelineOpen =
                 openTimelineId === trade.id && canViewTimeline;
               const isInviteOpen = inviteOpenId === trade.id && isLockedVip;
               const journalEntry = journalEntries[trade.id];
-              const timelineEvents = canViewTimeline
-                ? tradeTimelines[trade.id] ?? []
-                : [];
 
               const defaultSignalImg = getDefaultSignalImage(
                 trade.side,
@@ -1285,7 +1296,13 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
                               </span>
                             )}
                             {liveMetrics.trigger === 'TP2_HIT' && (
-                              <span className="text-[#10B981]">· TP2 Zone Reached</span>
+                            <span className="text-[#10B981]">
+                              · {typeof trade.tp2 === 'string' &&
+                              Number.isFinite(Number(trade.tp2.replace(/,/g, '').trim())) &&
+                              Number(trade.tp2.replace(/,/g, '').trim()) > 0
+                                ? 'TP2 Zone Reached'
+                                : 'Full Target Reached'}
+                            </span>
                             )}
                             {liveMetrics.trigger === 'TP1_HIT' && (
                               <span className="text-[#10B981]">· TP1 Zone Reached</span>
@@ -2142,6 +2159,13 @@ export const SharedTradesView: React.FC<SharedTradesViewProps> = ({
           onClose={() => setShareModalTradeId(null)}
           trade={shareModalTrade}
           liveMetrics={shareModalLiveMetrics}
+          closedOutcomeHint={
+            shareModalTrade?.status === 'CLOSED_WIN'
+              ? getClosedOutcomeLabel(
+                  tradeTimelines[shareModalTrade.id] ?? []
+                ) ?? undefined
+              : undefined
+          }
         />
       </Suspense>
     </section>

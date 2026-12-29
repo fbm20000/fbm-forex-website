@@ -117,8 +117,15 @@ export function calculateLiveTradeMetrics(
 
   const entry = parseFloat(trade.entryPrice.replace(/,/g, ''));
   const sl = parseFloat(trade.stopLoss.replace(/,/g, ''));
-  const tp1 = trade.tp1 ? parseFloat(trade.tp1.replace(/,/g, '')) : NaN;
-  const tp2 = trade.tp2 ? parseFloat(trade.tp2.replace(/,/g, '')) : NaN;
+  const parsePositivePrice = (value?: string) => {
+    if (!value?.trim()) return NaN;
+    const parsed = Number(value.replace(/,/g, '').trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : NaN;
+  };
+  const tp1 = parsePositivePrice(trade.tp1);
+  const tp2 = parsePositivePrice(trade.tp2);
+  const hasTwoTargets = Number.isFinite(tp1) && Number.isFinite(tp2);
+  const hasSingleTarget = Number.isFinite(tp1) && !Number.isFinite(tp2);
 
   if (!Number.isFinite(entry) || !Number.isFinite(sl)) return null;
 
@@ -157,6 +164,7 @@ export function calculateLiveTradeMetrics(
     Number.isFinite(tp2) && (isBuy ? livePrice >= tp2 : livePrice <= tp2);
   const tp1Hit =
     Number.isFinite(tp1) && (isBuy ? livePrice >= tp1 : livePrice <= tp1);
+  const singleTargetHit = hasSingleTarget && tp1Hit;
 
   if (trade.orderType === 'LIMIT' && trade.status === 'ACTIVE') {
     if (isBuy ? livePrice <= entry : livePrice >= entry) {
@@ -166,7 +174,9 @@ export function calculateLiveTradeMetrics(
     trigger = 'SL_HIT';
   } else if (tp2Hit) {
     trigger = 'TP2_HIT';
-  } else if (tp1Hit && trade.status !== 'TP1_HIT') {
+  } else if (singleTargetHit) {
+    trigger = 'TP2_HIT';
+  } else if (hasTwoTargets && tp1Hit && trade.status !== 'TP1_HIT') {
     trigger = 'TP1_HIT';
   } else if (!isLimitPending && floatingPips > 0) {
     const canCheckNearTp2 =
@@ -180,6 +190,7 @@ export function calculateLiveTradeMetrics(
       distanceToTp1Pips !== null &&
       distanceToTp1Pips > 0 &&
       distanceToTp1Pips <= nearBuffer &&
+      hasTwoTargets &&
       trade.status !== 'TP1_HIT';
     const canCheckProfitTarget =
       Boolean(trade.autoProfitAlertEnabled) &&

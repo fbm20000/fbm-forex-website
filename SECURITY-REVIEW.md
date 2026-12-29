@@ -36,7 +36,7 @@ The Firestore rules emulator tests were added but could not run because the inst
 
 | # | Severity | File | Lines | Vulnerability | Confidence |
 |---|----------|------|-------|---------------|------------|
-| 1 | 🟠 HIGH | `server/shared/tradeTriggerScheduler.ts`; `server/shared/telegram.ts` | `241`, `244`, `2366`, `2473`, `3694` | VIP-specific `snapshotUrl` and `outcomeImageUrl` are loaded from the VIP payload. Valid custom image URLs bypass the generated renderer's masking and the same `tradePhotoSource` is sent with public VIP teaser messages. If a VIP custom image contains private levels or pips, they can be revealed publicly. | 9/10 (code path confirmed; configured image contents not inspected) |
+| 1 | ⚪ LOW | `server/shared/tradeTriggerScheduler.ts`; `server/shared/telegram.ts` | historical `241`, `244`, `2366`, `2473`, `3694` | Historical VIP custom-image bypass. Current implementation restricts public VIP teaser photo sources to generated public cards or text-only fallback; the original VIP custom image remains VIP-only. | 10/10 (current source confirmed) |
 | 2 | 🟡 MEDIUM | `src/utils/telegramPreview.ts`; `src/utils/signalCardSvg.ts`; `server/shared/telegram.ts` | `500`, `351`, `378`, `3694` | The VIP public teaser text reports a combined settled-pips total, while the shared outcome-card image renders partial and result pips as separate rows. This exposes a component breakdown beyond the text teaser; confirm that this breakdown is permitted for public teasers. | 8/10 (rendered fields and routing confirmed; disclosure policy not specified) |
 
 ### Confirmed behavior
@@ -46,6 +46,7 @@ The Firestore rules emulator tests were added but could not run because the inst
 - Pending distance is rendered only when explicitly supplied and only for pending orders. TP1 secured, floating, and result values use separate fields and labels; `resultPips` is not relabeled as floating for TP1.
 - New card fields are optional. Existing Telegram text construction, channel routing, custom-image precedence, and renderer fallback order were not changed by this card work.
 - The public card APIs render request-supplied values and use the request's `isVip` flag; they do not read VIP trade data. Treat that flag as a display hint, not authorization.
+- **Current status (2026-12-29):** The historical VIP custom-image public bypass is resolved in current source. `restrictPublicTradePhoto` selects a safe generated public card or text-only fallback for VIP/unclassified public teaser delivery; the original custom image remains VIP-only. The public teaser pips component-breakdown policy remains unconfirmed.
 
 ### Validation
 
@@ -55,7 +56,7 @@ The Firestore rules emulator tests were added but could not run because the inst
 - `git diff --check`: passed.
 - Dispatch-level tests do not verify public photo routing for VIP custom-image sources. No live Telegram or Firebase behavior was verified.
 
-**Verdict:** NOT READY FOR DEPLOYMENT REVIEW until VIP custom images are confirmed public-safe or prevented from being reused for public teasers, and the allowed visibility of the outcome-pips breakdown is confirmed.
+**Verdict:** The historical VIP custom-image public bypass is resolved. Public teaser outcome-pips component visibility remains a disclosure-policy question, not a confirmed source leak.
 
 ## Final Deployment-Readiness Review
 
@@ -144,27 +145,20 @@ The current policy chooses at-most-once external delivery for ambiguous outcomes
 - Owner and scheduler completion status/updatedAt comparisons prevent the other path from applying a stale completion after one path wins.
 - The owner direct dispatch now includes schedulerEventId even for TP1 completions, so TP1 direct dispatch claims the same PENDING record and scheduler skips it.
 
-### Remaining limitations
+### Current JDK 25 emulator validation
 
-- Firestore emulator transaction concurrency was not runtime-tested locally because JDK 21 is installed and the Firebase CLI requires JDK 25.
-- Concurrent claim tests use deterministic lock harnesses; they prove the one-winner control flow but do not replace a real concurrent Firestore transaction emulator.
-- The rules test suite does not currently contain tradeAlertDeliveries unauthorized-create/update/delete/settlement cases.
-- A real Telegram response-loss scenario cannot be proven exactly-once or exactly-zero without Telegram API idempotency.
-- A PENDING owner delivery can remain if the owner browser never reaches the API; scheduler recovery is available only if the PENDING record exists and the scheduler runs.
+- The isolated named-database Firestore rules suite ran through Firebase CLI with JDK 25 and passed 12/12.
+- The rules suite verifies anonymous and regular-client delivery read/create/update/delete denial, owner-create-only behavior, VIP timeline privacy, public timeline access, and tombstone protections.
+- Server-side Admin SDK claim/settlement behavior requires separate emulator tests because client rules tests cannot exercise Admin SDK transaction bypass.
+- Real named-database Admin SDK delivery emulator tests passed 8/8.
+- Real named-database owner/scheduler completion emulator tests passed 6/6 after deterministic ordering updates.
+- The suite includes real concurrent owner/scheduler single-target and two-target TP2 completion transactions.
+- Manual-close and SL tests commit the newer state first, then attempt delayed owner TP completion with the exact production helper.
+- The updatedAt-only test keeps status ACTIVE, changes only updatedAt, then rejects stale owner TP completion.
+- The emulator process used JDK 25; the current shell Java may remain a different version unless configured per terminal.
+- No production Firebase access or production credentials were used.
 
-### JDK 25 emulator validation plan
-
-1. Install/use Temurin JDK 25 without changing production configuration.
-2. Start only the Firestore emulator with demo project `demo-fbm-rules`.
-3. Use a temporary emulator config containing one Firestore entry:
-   - database `(default)`
-   - rules `firestore.rules`
-4. Run `npm run test:rules`.
-5. Add/execute tradeAlertDeliveries rules cases for anonymous and regular-user create/update/delete/read/settlement denial, owner create success, owner read/update/delete denial, and server Admin SDK bypass behavior.
-6. Confirm the emulator loaded `firestore.rules`; fail immediately if the emulator warns that rules were not found or that all reads/writes are allowed.
-7. Do not use the production project ID or production credentials.
-
-## Final Pre-Push Security and Regression Audit
+## Final Security and Release Audit
 
 **Date:** 2026-12-29
 
@@ -172,16 +166,17 @@ The current policy chooses at-most-once external delivery for ambiguous outcomes
 
 | # | Severity | File | Lines | Vulnerability | Confidence |
 |---|----------|------|-------|---------------|------------|
-| 1 | 🟠 HIGH | `server/shared/tradeTriggerScheduler.ts`; `api/dispatch-alerts.ts`; `netlify/functions/dispatch-alerts.ts` | `853-920`; `44-70`; `43-69` | Telegram external-send ambiguity remains. A lost response may mean the alert was sent or not sent. UNKNOWN is intentionally terminal to avoid duplicate alerts, so an alert can be lost. | 10/10 |
+| 1 | 🟠 HIGH | `server/shared/tradeTriggerScheduler.ts`; `api/dispatch-alerts.ts`; `netlify/functions/dispatch-alerts.ts`; `server.ts` | `853-920`; `44-70`; `43-69`; `1033-1075` | Telegram external-send ambiguity remains. A lost response may mean the alert was sent or not sent. UNKNOWN is intentionally terminal to avoid duplicate alerts, so an alert can be lost. | 10/10 |
 | 2 | 🟡 MEDIUM | repository-wide bot configuration | `.env.example:16`; source search | Exact `@FBMForexAssistantBot` account identity cannot be confirmed from repository source. `TELEGRAM_BOT_USERNAME` is environment-configured; the exact bot name is absent from source. | 9/10 |
-| 3 | 🟡 MEDIUM | `src/utils/shareCardCanvas.ts` | `168-198` | Closed share-card canvas status remains `CLOSED WIN` for single-target FULL TP because the renderer has no outcome hint/timeline context. Website timeline/status labels show FULL TP HIT, but share-card PNG may not. | 9/10 |
-| 4 | 🟡 MEDIUM | `server/shared/tradeTriggerScheduler.test.ts`; `src/utils/tradeCompletionClaim.test.ts` | completion race tests | Owner/scheduler completion races use deterministic status/updatedAt harnesses, not a real concurrent Firestore completion transaction emulator. Real delivery claim concurrency is emulator-tested. | 9/10 |
-| 5 | ⚪ LOW | session temporary files; generated logs | outside repository; `firestore-debug.log` | Emulator generated ignored `firestore-debug.log`; temporary single-database config/MSI/ZIP/log remain outside the repository session files. No tracked temporary config remains. | 10/10 |
+| 3 | ⚪ LOW | session temporary files; generated logs | outside repository; `firestore-debug.log` | Emulator generated ignored `firestore-debug.log`; temporary single-database config/MSI/ZIP/log remain outside the repository session files. No tracked temporary config remains. | 10/10 |
 
 ### Confirmed protections
 
+- `src/App.tsx` calls the exact shared `runOwnerCompletionTransaction()` helper.
+- `server/shared/tradeCompletion.emulator.ts` imports and invokes that exact helper; no test-only replica of the owner transaction remains.
+- The helper checks tombstone, trade existence, exact status, exact updatedAt milliseconds, and VIP payload existence.
+- The helper atomically updates the trade, creates PENDING delivery, and writes public/VIP timeline.
 - Owner and scheduler completion paths share status/updatedAt comparisons and tombstone checks.
-- Owner completion transaction creates trade status/timeline and PENDING delivery atomically.
 - Owner direct API and scheduler both claim the same PENDING delivery with PENDING→SENDING transaction.
 - Only the winning claim worker can send.
 - Active SENDING lease blocks another claim.
@@ -197,29 +192,27 @@ The current policy chooses at-most-once external delivery for ambiguous outcomes
 - Watchdog sends monitoring reports only to the owner's linked private Telegram account.
 - Exact public and VIP channel IDs are source-configured; `TELEGRAM_VIP_CHAT_ID_2` exists only in `.env.example` and is not referenced by source.
 - Single-target live monitoring emits internal TP2_HIT, scheduler emits FULL_TP_HIT, and the website timeline/status labels FULL TP HIT.
+- Share-card canvas and SVG outcome cards accept authoritative FULL_TP_HIT/TP2_HIT outcome hints.
 - Two-target TP1→TP2 behavior remains intact.
 - SL priority and pending LIMIT behavior remain covered by unit tests.
 - Real named-database Admin SDK delivery emulator tests passed 8/8.
 - Rules emulator suite passed 12/12 under JDK 25.
-- Full unit suite passed 143/143.
+- Real completion emulator suite passed 6/6 under JDK 25.
+- Deterministic manual-close and SL tests preserve the committed newer state and reject delayed owner TP completion.
+- UpdatedAt-only stale test keeps status ACTIVE, changes updatedAt, and rejects stale owner TP completion.
+- Full unit suite passed 145/145.
 - Lint, root TypeScript, Functions typecheck, build, and diff check passed.
 
 ### Remaining limitations
 
 - Telegram external-send ambiguity cannot be eliminated without Telegram API idempotency or a reconciliation process that proves external send status.
 - Exact `@FBMForexAssistantBot` account identity cannot be confirmed from repository source.
-- Real owner/scheduler completion transaction concurrency was not emulator-tested; completion races use deterministic harnesses.
-- Share-card canvas closed status has no outcome hint/timeline context and remains CLOSED WIN for single-target FULL TP.
-- Current shell Java is 21; the emulator process used JDK 25. JDK 25 target remains extracted and verified.
+- Repository source cannot prove the assistant bot retains only daily motivation, beginner forex education, and occasional soft Exness reminders.
+- Current shell Java may remain a different version unless configured per terminal.
 - A PENDING owner delivery can remain if the browser never reaches the owner API; scheduler recovery is available only when the PENDING record exists and scheduler runs.
 
 ### Push readiness
 
-Current changes are safe to prepare for push from local source/test evidence, with known limitations:
-
-- External Telegram ambiguity remains.
-- Exact bot account identity remains external/unconfirmed.
-- Real completion transaction concurrency remains harness-only.
-- Share-card canvas closed single-target display remains CLOSED WIN.
+Current local source/test evidence supports release preparation, but external Telegram send ambiguity and exact production assistant-bot identity remain unresolved.
 
 No critical source defect was found in the current owner/scheduler claim architecture, rules, tombstone, routing, or privacy paths.

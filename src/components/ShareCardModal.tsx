@@ -14,6 +14,7 @@ interface ShareCardModalProps {
   trade?: SharedTrade | null;
   liveMetrics?: LiveTradeMetrics | null;
   recapData?: ShareRecapCardData | null;
+  closedOutcomeHint?: 'FULL_TP_HIT' | 'TP2_HIT';
 }
 
 export const ShareCardModal: React.FC<ShareCardModalProps> = ({
@@ -22,6 +23,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   trade,
   liveMetrics,
   recapData,
+  closedOutcomeHint,
 }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [pngBlob, setPngBlob] = useState<Blob | null>(null);
@@ -29,8 +31,18 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const latestInputRef = useRef({ trade, liveMetrics, recapData });
-  latestInputRef.current = { trade, liveMetrics, recapData };
+  const latestInputRef = useRef({
+    trade,
+    liveMetrics,
+    recapData,
+    closedOutcomeHint,
+  });
+  latestInputRef.current = {
+    trade,
+    liveMetrics,
+    recapData,
+    closedOutcomeHint,
+  };
 
   // Serialize primitive fields so parent 1-second timer re-renders never cause modal flicker
   const renderKey = useMemo(() => {
@@ -59,6 +71,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
         liveMetrics ? (liveMetrics.isLimitPending ? '1' : '0') : '',
         liveMetrics ? liveMetrics.distanceToEntryPips.toFixed(1) : '',
         liveMetrics ? liveMetrics.unitSuffix : '',
+        closedOutcomeHint ?? '',
       ].join('|');
     }
     if (recapData) {
@@ -81,7 +94,7 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
       ].join('|');
     }
     return '';
-  }, [isOpen, trade, liveMetrics, recapData]);
+  }, [isOpen, trade, liveMetrics, recapData, closedOutcomeHint]);
 
   useEffect(() => {
     if (!renderKey) {
@@ -102,12 +115,14 @@ export const ShareCardModal: React.FC<ShareCardModalProps> = ({
       trade: currentTrade,
       liveMetrics: currentLiveMetrics,
       recapData: currentRecap,
+      closedOutcomeHint: currentClosedOutcomeHint,
     } = latestInputRef.current;
 
     renderShareCardPng({
       trade: currentTrade,
       liveMetrics: currentLiveMetrics,
       recapData: currentRecap,
+      closedOutcomeHint: currentClosedOutcomeHint,
     })
       .then((asset) => {
         if (!cancelled) {

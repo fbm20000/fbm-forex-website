@@ -794,6 +794,80 @@ test('the verified owner can update shared trades, VIP payloads, and membership 
     'vipMembers/member-1': vipMember('member-1', 'PENDING'),
   });
 
+  test('anonymous and ordinary clients cannot read, create, update or delete deliveries', async () => {
+    const owner = ownerFirestore();
+    const regular = verifiedUserFirestore('regular-user', {
+      email: 'regular@example.com',
+    });
+    const anonymous = anonymousFirestore();
+    const eventId = 'client-denied-delivery';
+    const delivery = {
+      eventId,
+      tradeId: 'trade-1',
+      status: 'PENDING',
+      attempts: 0,
+      retryable: false,
+      createdAt: serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 86_400_000),
+      updatedAt: serverTimestamp(),
+      payload: {
+        alertType: 'TRADE',
+        tradeId: 'trade-1',
+        schedulerEventId: eventId,
+      },
+    };
+
+    await assertFails(setDoc(doc(anonymous, 'tradeAlertDeliveries', eventId), delivery));
+    await assertFails(setDoc(doc(regular, 'tradeAlertDeliveries', eventId), delivery));
+    await assertSucceeds(setDoc(doc(owner, 'tradeAlertDeliveries', eventId), delivery));
+    for (const client of [anonymous, regular]) {
+      await assertFails(getDoc(doc(client, 'tradeAlertDeliveries', eventId)));
+      await assertFails(
+        updateDoc(doc(client, 'tradeAlertDeliveries', eventId), {
+          status: 'SENDING',
+          updatedAt: serverTimestamp(),
+        })
+      );
+      await assertFails(deleteDoc(doc(client, 'tradeAlertDeliveries', eventId)));
+    }
+  });
+
+  test('trade alert deliveries are owner-create-only and deny reads, updates and deletes', async () => {
+    const owner = ownerFirestore();
+    const regular = verifiedUserFirestore('regular-user', {
+      email: 'regular@example.com',
+    });
+    const anonymous = anonymousFirestore();
+    const eventId = 'owner_trade-1_0_CLOSED_WIN_FULL_TP_HIT_1';
+    const delivery = {
+      eventId,
+      tradeId: 'trade-1',
+      status: 'PENDING',
+      attempts: 0,
+      retryable: false,
+      createdAt: serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + 86_400_000),
+      updatedAt: serverTimestamp(),
+      payload: {
+        alertType: 'TRADE',
+        tradeId: 'trade-1',
+        schedulerEventId: eventId,
+      },
+    };
+
+    await assertFails(setDoc(doc(anonymous, 'tradeAlertDeliveries', eventId), delivery));
+    await assertFails(setDoc(doc(regular, 'tradeAlertDeliveries', eventId), delivery));
+    await assertSucceeds(setDoc(doc(owner, 'tradeAlertDeliveries', eventId), delivery));
+    await assertFails(getDoc(doc(owner, 'tradeAlertDeliveries', eventId)));
+    await assertFails(
+      updateDoc(doc(owner, 'tradeAlertDeliveries', eventId), {
+        status: 'SENDING',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(deleteDoc(doc(owner, 'tradeAlertDeliveries', eventId)));
+  });
+
   const owner = ownerFirestore();
 
   await assertSucceeds(

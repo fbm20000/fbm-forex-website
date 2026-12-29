@@ -40,6 +40,7 @@ export interface OutcomeCardInput {
   floatingPips?: number;
   timeframe?: string | null;
   isVip?: boolean;
+  outcomeHint?: 'FULL_TP_HIT' | 'TP2_HIT' | 'BREAKEVEN' | 'MANUAL_CLOSE';
 }
 
 const SYMBOL_TITLE_MAP: Record<string, string> = {
@@ -156,10 +157,15 @@ export function getSignalCardMeta(input: SignalCardInput): SignalCardMeta {
   const subtitleText = [assetTitle, compactSymbol, timeframe, setupType]
     .filter(Boolean)
     .join('  •  ');
+  const hasValidTp2 =
+    typeof input.tp2 === 'string' &&
+    input.tp2.trim() &&
+    Number.isFinite(Number(input.tp2.replace(/,/g, '').trim())) &&
+    Number(input.tp2.replace(/,/g, '').trim()) > 0;
   const levelInputs: Array<[string, string | null | undefined]> = [
     ['ENTRY', input.entryPrice],
     ['STOP LOSS', input.stopLoss],
-    ['TP1', input.tp1],
+    [hasValidTp2 ? 'TP1' : 'TP', input.tp1],
     ['TP2', input.tp2],
   ];
   const levels = input.isVip
@@ -326,7 +332,11 @@ export function buildOutcomeCardSvg(input: OutcomeCardInput): string {
   const isLoss = status === 'CLOSED_LOSS';
   const isTp1 = status === 'TP1_HIT';
   const outcomeTitle =
-    status === 'TP1_HIT'
+    status === 'CLOSED_WIN' && input.outcomeHint === 'FULL_TP_HIT'
+      ? 'FULL TP HIT'
+      : status === 'CLOSED_WIN' && input.outcomeHint === 'TP2_HIT'
+      ? 'TP2 HIT'
+      : status === 'TP1_HIT'
       ? 'TP1 SECURED'
       : status === 'IN_PROFIT'
       ? 'RUNNING IN PROFIT'

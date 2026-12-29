@@ -252,6 +252,55 @@ test('closed trade displays total settled pips with symbol unit', () => {
   assert.equal(res.isLiveQuoteActive, false);
 });
 
+test('closed single-target trade is not relabeled FULL TP by target fields', () => {
+  const resolved = resolveShareCardTradeMetrics({
+    symbol: 'EUR/USD',
+    orderType: 'MARKET',
+    status: 'CLOSED_WIN',
+    isVip: false,
+    isUnlocked: true,
+    resultPips: 42,
+    partialPips: undefined,
+  });
+  assert.equal(resolved.statusLabel, 'CLOSED WIN');
+});
+
+test('closed single-target FULL TP outcome displays FULL TP HIT', () => {
+  const resolved = resolveShareCardTradeMetrics(
+    {
+      symbol: 'EUR/USD',
+      orderType: 'MARKET',
+      status: 'CLOSED_WIN',
+      isVip: false,
+      isUnlocked: true,
+      resultPips: 42,
+      partialPips: undefined,
+    },
+    null,
+    'FULL_TP_HIT'
+  );
+  assert.equal(resolved.statusLabel, 'FULL TP HIT');
+  assert.equal(resolved.footerRightText, 'Status: FULL TP HIT');
+});
+
+test('closed two-target TP2 outcome displays TP2 HIT / FULL TP', () => {
+  const resolved = resolveShareCardTradeMetrics(
+    {
+      symbol: 'EUR/USD',
+      orderType: 'MARKET',
+      status: 'CLOSED_WIN',
+      isVip: false,
+      isUnlocked: true,
+      partialPips: 40,
+      resultPips: 20,
+    },
+    null,
+    'TP2_HIT'
+  );
+  assert.equal(resolved.statusLabel, 'TP2 HIT / FULL TP');
+  assert.equal(resolved.footerRightText, 'Status: TP2 HIT / FULL TP');
+});
+
 test('TP1 without a valid quote shows secured pips without floating pips or a price', () => {
   const res = resolveShareCardTradeMetrics(
     {

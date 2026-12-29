@@ -23,6 +23,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -55,6 +56,14 @@ import {
   buildVipApprovalDocumentUpdate,
 } from './utils/vipMembershipApproval';
 import type { TradeAlertOutcomeHint } from './utils/telegramPreview';
+import {
+  buildOwnerCompletionDispatchExtra,
+  isOwnerCompletion,
+} from './utils/tradeCompletionClaim';
+import {
+  runOwnerCompletionTransaction,
+  type CompletionTransaction,
+} from './utils/ownerCompletionTransaction';
 import {
   hasExplicitTradeClassification,
   isSafePublicSharedTradeProjection,
@@ -3263,6 +3272,7 @@ export default function App() {
         nearTpRemainingPips?: number;
         editExistingMessage?: boolean;
         outcomeHint?: TradeAlertOutcomeHint;
+        schedulerEventId?: string;
       }
     ) => {
       const effectiveTarget: TelegramTargetChannel =
@@ -3302,6 +3312,9 @@ export default function App() {
             ? { nearTpRemainingPips: extra.nearTpRemainingPips }
             : {}),
           ...(extra?.outcomeHint ? { outcomeHint: extra.outcomeHint } : {}),
+          ...(extra?.schedulerEventId
+            ? { schedulerEventId: extra.schedulerEventId }
+            : {}),
           ...(extra?.editExistingMessage && trade.telegramMessageRefs?.length
             ? {
                 editExistingMessage: true,
@@ -4663,8 +4676,205 @@ export default function App() {
     const timelineNote = (cleanNote || fallbackTimelineNote).slice(0, 1000);
     const timelineEventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
     const nextTimelineCount = Math.min(500, Math.max(1, (trade.timelineCount ?? 0) + 1));
+    const ownerCompletion =
+      isOwnerCompletion(status, options?.outcomeHint);
+    const ownerCompletionEventId = ownerCompletion
+      ? `owner_${trade.id}_${trade.autoTriggerCycle ?? 0}_${status}_${options?.outcomeHint ?? 'MILESTONE'}_${trade.updatedAt}`
+      : undefined;
 
     try {
+      if (ownerCompletion) {
+        const tradeRef = doc(db, 'sharedTrades', trade.id);
+        const tombstoneRef = doc(db, 'deletedTradeIds', trade.id);
+        const vipRef = doc(db, 'vipPayloads', trade.id);
+        const deliveryRef = doc(
+          db,
+          'tradeAlertDeliveries',
+          ownerCompletionEventId!
+        );
+        const timelineRef = doc(
+          db,
+          'sharedTrades',
+          trade.id,
+          'timeline',
+          timelineEventId
+        );
+        const tradeUpdate = {
+            status,
+            ...(options?.orderType ? { orderType: options.orderType } : {}),
+            resultPips:
+              safeResultPips !== undefined ? safeResultPips : deleteField(),
+            partialPips:
+              nextPartialPips !== undefined
+                ? nextPartialPips
+                : deleteField(),
+            timelineCount: nextTimelineCount,
+            ...(shouldMoveSl && !trade.isVip
+              ? { stopLoss: nextStopLoss }
+              : {}),
+            ...(cleanNote && !trade.isVip ? { notes: cleanNote } : {}),
+            ...(hasOutcomeImgOption && !trade.isVip
+              ? {
+                  outcomeImageUrl: cleanOutcomeImg
+                    ? cleanOutcomeImg
+                    : deleteField(),
+                }
+              : {}),
+            updatedAt: serverTimestamp(),
+          };
+          const ownerDeliveryPayload = {
+            alertType: 'TRADE',
+            tradeId: trade.id,
+            eventKind: 'OUTCOME_UPDATE',
+            symbol: trade.symbol,
+            side: trade.side,
+            orderType: nextOrderType ?? 'OFF',
+            timeframe: trade.timeframe,
+            status,
+            entryPrice: trade.entryPrice,
+            stopLoss: nextStopLoss,
+            ...(trade.tp1 ? { tp1: trade.tp1 } : {}),
+            ...(trade.tp2 ? { tp2: trade.tp2 } : {}),
+            riskPct: trade.riskPct,
+            notes: nextNotes,
+            ...(isDefaultSignalImageUrl(trade.snapshotUrl)
+              ? {
+                  snapshotUrl: getDefaultSignalImage(
+                    trade.side,
+                    trade.symbol,
+                    nextOrderType ?? 'OFF'
+                  ),
+                }
+              : trade.snapshotUrl
+                ? { snapshotUrl: trade.snapshotUrl }
+                : {}),
+            ...(cleanOutcomeImg
+              ? { outcomeImageUrl: cleanOutcomeImg }
+              : {}),
+            movedToBreakeven: shouldMoveSl,
+            includeLinks: Boolean(options?.includeLinks),
+            isVip: Boolean(trade.isVip),
+            targetChannel: trade.telegramTarget ?? 'AUTO',
+            ...(safeResultPips !== undefined
+              ? { resultPips: safeResultPips }
+              : {}),
+            ...(nextPartialPips !== undefined
+              ? { partialPips: nextPartialPips }
+              : {}),
+            ...(options?.floatingPips !== undefined
+              ? { floatingPips: options.floatingPips }
+              : {}),
+            ...(options?.nearTpRemainingPips !== undefined
+              ? { nearTpRemainingPips: options.nearTpRemainingPips }
+              : {}),
+            ...(options?.outcomeHint
+              ? { outcomeHint: options.outcomeHint }
+              : {}),
+            schedulerEventId: ownerCompletionEventId!,
+            siteUrl: window.location.origin,
+          };
+        const deliveryRecord = {
+            eventId: ownerCompletionEventId!,
+            tradeId: trade.id,
+            symbol: trade.symbol,
+            trigger:
+              status === 'TP1_HIT'
+                ? 'TP1_HIT'
+                : options?.outcomeHint === 'FULL_TP_HIT'
+                  ? 'TP2_HIT'
+                  : 'TP2_HIT',
+            eventKind: 'OUTCOME_UPDATE',
+            status: 'PENDING',
+            attempts: 0,
+            retryable: false,
+            payload: ownerDeliveryPayload,
+            quotePrice: 0,
+            quoteUpdatedAt: 0,
+            createdAt: Timestamp.fromMillis(Date.now()),
+            updatedAt: serverTimestamp(),
+            expiresAt: Timestamp.fromMillis(
+              Date.now() + 30 * 24 * 60 * 60 * 1000
+            ),
+          };
+        const vipTimelineEvent: TradeTimelineEvent = {
+              id: timelineEventId,
+              tradeId: trade.id,
+              authorId: firebaseUser.uid,
+              kind: timelineKind,
+              status,
+              note: timelineNote,
+              ...(safeResultPips !== undefined
+                ? { pips: safeResultPips }
+                : {}),
+              ...(nextPartialPips !== undefined
+                ? { partialPips: nextPartialPips }
+                : {}),
+              ...(shouldMoveSl ? { movedToBreakeven: true } : {}),
+              ...(hasOutcomeImgOption && cleanOutcomeImg
+                ? { imageUrl: cleanOutcomeImg }
+                : {}),
+              createdAt: Date.now(),
+            };
+        const vipPayloadUpdate = {
+              ...(shouldMoveSl ? { stopLoss: nextStopLoss } : {}),
+              ...(cleanNote ? { notes: cleanNote } : {}),
+              ...(hasOutcomeImgOption
+                ? {
+                    outcomeImageUrl: cleanOutcomeImg
+                      ? cleanOutcomeImg
+                      : deleteField(),
+                  }
+                : {}),
+            };
+        const publicTimelineEvent = {
+              id: timelineEventId,
+              tradeId: trade.id,
+              authorId: firebaseUser.uid,
+              kind: timelineKind,
+              status,
+              note: timelineNote,
+              ...(safeResultPips !== undefined
+                ? { pips: safeResultPips }
+                : {}),
+              ...(nextPartialPips !== undefined
+                ? { partialPips: nextPartialPips }
+                : {}),
+              ...(shouldMoveSl ? { movedToBreakeven: true } : {}),
+              ...(hasOutcomeImgOption && cleanOutcomeImg
+                ? { imageUrl: cleanOutcomeImg }
+                : {}),
+              createdAt: serverTimestamp(),
+            };
+        const completed = await runOwnerCompletionTransaction(
+          (callback) =>
+            runTransaction(db, (transaction) =>
+              callback(transaction as unknown as CompletionTransaction)
+            ),
+          {
+            tradeRef,
+            tombstoneRef,
+            vipRef,
+            deliveryRef,
+            timelineRef,
+          },
+          {
+            tradeId: trade.id,
+            expectedStatus: trade.status,
+            expectedUpdatedAt: trade.updatedAt,
+            isVip: Boolean(trade.isVip),
+            tradeUpdate,
+            deliveryRecord,
+            timelineEvent: publicTimelineEvent,
+            vipTimelineEvent,
+            vipPayloadUpdate,
+            serverTimestampValue: serverTimestamp(),
+            toMillis,
+          }
+        );
+        if (!completed) {
+          return { dbUpdated: false, telegramDelivered: false };
+        }
+      } else {
       const batch = writeBatch(db);
       batch.update(doc(db, 'sharedTrades', trade.id), {
         status,
@@ -4758,6 +4968,7 @@ export default function App() {
         );
       }
       await batch.commit();
+      }
       if (status === 'ACTIVE' && !options?.preserveTriggerLocks) {
         clearTradeLocalTriggerAlerts(trade.id);
       }
@@ -4779,20 +4990,12 @@ export default function App() {
           Number.isFinite(slNumCheck) &&
           Math.abs(entryNumCheck - slNumCheck) <=
             Math.max(1e-6, Math.abs(entryNumCheck) * 1e-5);
-        const dispatchExtra =
-          options?.outcomeHint ||
-          options?.floatingPips !== undefined ||
-          options?.nearTpRemainingPips !== undefined
-            ? {
-                ...(options?.outcomeHint ? { outcomeHint: options.outcomeHint } : {}),
-                ...(options?.floatingPips !== undefined
-                  ? { floatingPips: options.floatingPips }
-                  : {}),
-                ...(options?.nearTpRemainingPips !== undefined
-                  ? { nearTpRemainingPips: options.nearTpRemainingPips }
-                  : {}),
-              }
-            : undefined;
+        const dispatchExtra = buildOwnerCompletionDispatchExtra({
+          outcomeHint: options?.outcomeHint,
+          floatingPips: options?.floatingPips,
+          nearTpRemainingPips: options?.nearTpRemainingPips,
+          schedulerEventId: ownerCompletionEventId,
+        });
         const dispatchRes = await dispatchTradeAlertResult(
           {
             ...trade,
@@ -4921,7 +5124,11 @@ export default function App() {
           metrics.trigger === 'TP1_HIT'
             ? `TP1 Reached · ${trade.symbol}`
             : metrics.trigger === 'TP2_HIT'
-            ? `TP2 Reached · ${trade.symbol}`
+            ? typeof trade.tp2 === 'string' &&
+              Number.isFinite(Number(trade.tp2.replace(/,/g, '').trim())) &&
+              Number(trade.tp2.replace(/,/g, '').trim()) > 0
+              ? `TP2 Reached · ${trade.symbol}`
+              : `Full Target Reached · ${trade.symbol}`
             : metrics.trigger === 'SL_HIT'
             ? `Stop Loss Touched · ${trade.symbol}`
             : metrics.trigger === 'NEAR_TP2'

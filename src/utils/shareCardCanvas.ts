@@ -144,7 +144,8 @@ export function resolveShareCardTradeMetrics(
     | 'resultPips'
     | 'partialPips'
   >,
-  liveMetrics?: LiveTradeMetrics | null
+  liveMetrics?: LiveTradeMetrics | null,
+  closedOutcomeHint?: 'FULL_TP_HIT' | 'TP2_HIT'
 ): ResolvedShareCardTradeMetrics {
   const isLockedVip = Boolean(trade.isVip && !trade.isUnlocked);
   if (isLockedVip) {
@@ -184,9 +185,19 @@ export function resolveShareCardTradeMetrics(
         totalPips > 0 ? '#34D399' : totalPips < 0 ? '#F87171' : '#E2E8F0',
       distanceToEntryText: null,
       securedPipsText: null,
-      statusLabel: statusMeta.label,
+      statusLabel:
+        trade.status === 'CLOSED_WIN' && closedOutcomeHint === 'FULL_TP_HIT'
+          ? 'FULL TP HIT'
+          : trade.status === 'CLOSED_WIN' && closedOutcomeHint === 'TP2_HIT'
+          ? 'TP2 HIT / FULL TP'
+          : statusMeta.label,
       statusColor: statusMeta.color,
-      footerRightText: `Status: ${statusMeta.label}`,
+      footerRightText:
+        trade.status === 'CLOSED_WIN' && closedOutcomeHint === 'FULL_TP_HIT'
+          ? 'Status: FULL TP HIT'
+          : trade.status === 'CLOSED_WIN' && closedOutcomeHint === 'TP2_HIT'
+          ? 'Status: TP2 HIT / FULL TP'
+          : `Status: ${statusMeta.label}`,
       isLiveQuoteActive: false,
     };
   }
@@ -281,6 +292,7 @@ export async function renderShareCardPng(input: {
   trade?: SharedTrade | null;
   liveMetrics?: LiveTradeMetrics | null;
   recapData?: ShareRecapCardData | null;
+  closedOutcomeHint?: 'FULL_TP_HIT' | 'TP2_HIT';
 }): Promise<GeneratedCardAsset> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await Promise.race([
@@ -410,7 +422,11 @@ export async function renderShareCardPng(input: {
       ctx.fillText(fitText(ctx, tradeMetadata, 310), 32, 138);
     }
 
-    const resolved = resolveShareCardTradeMetrics(trade, liveMetrics);
+    const resolved = resolveShareCardTradeMetrics(
+      trade,
+      liveMetrics,
+      input.closedOutcomeHint
+    );
 
     ctx.textAlign = 'right';
     ctx.textBaseline = 'alphabetic';

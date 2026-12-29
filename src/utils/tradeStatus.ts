@@ -1,4 +1,5 @@
 import type { TradeStatus } from '../types/trading';
+import type { TradeTimelineEvent } from '../types/trading';
 
 export interface TradeProfitCheckInput {
   status: TradeStatus;
@@ -42,4 +43,16 @@ export function getDisplayTradeStatus(
     return 'ACTIVE';
   }
   return trade.status;
+}
+
+export function getClosedOutcomeLabel(
+  timelineEvents: TradeTimelineEvent[]
+): 'FULL_TP_HIT' | 'TP2_HIT' | null {
+  for (let index = timelineEvents.length - 1; index >= 0; index -= 1) {
+    const event = timelineEvents[index];
+    if (event.status !== 'CLOSED_WIN' || event.kind !== 'CLOSED_WIN') continue;
+    if (/^Full target hit/i.test(event.note)) return 'FULL_TP_HIT';
+    if (/^TP2 hit/i.test(event.note)) return 'TP2_HIT';
+  }
+  return null;
 }

@@ -69,16 +69,17 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   }, []);
 
   const decided = trades.filter(
+    (t) => t.status === 'CLOSED_WIN' || t.status === 'CLOSED_LOSS'
+  );
+  const pipsScope = trades.filter(
     (t) =>
       t.status === 'TP1_HIT' ||
       t.status === 'CLOSED_WIN' ||
       t.status === 'CLOSED_LOSS'
   );
-  const wins = decided.filter(
-    (t) => t.status === 'TP1_HIT' || t.status === 'CLOSED_WIN'
-  );
+  const wins = decided.filter((t) => t.status === 'CLOSED_WIN');
   const winRate = decided.length > 0 ? (wins.length / decided.length) * 100 : 0;
-  const netPips = decided.reduce(
+  const netPips = pipsScope.reduce(
     (sum, t) => sum + (t.partialPips ?? 0) + (t.resultPips ?? 0),
     0
   );

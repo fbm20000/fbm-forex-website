@@ -68,22 +68,23 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
   }, [trades, pairFilter, timeframeFilter, setupFilter, dateFilter]);
 
   const stats = useMemo(() => {
-    const decided = filteredTrades.filter(
+    const completed = filteredTrades.filter(
+      (t) => t.status === 'CLOSED_WIN' || t.status === 'CLOSED_LOSS'
+    );
+    const pipsScope = filteredTrades.filter(
       (t) =>
         t.status === 'TP1_HIT' ||
         t.status === 'CLOSED_WIN' ||
         t.status === 'CLOSED_LOSS'
     );
-    const wins = decided.filter(
-      (t) => t.status === 'TP1_HIT' || t.status === 'CLOSED_WIN'
-    );
-    const losses = decided.filter((t) => t.status === 'CLOSED_LOSS');
-    const winRate = decided.length > 0 ? (wins.length / decided.length) * 100 : 0;
+    const wins = completed.filter((t) => t.status === 'CLOSED_WIN');
+    const losses = completed.filter((t) => t.status === 'CLOSED_LOSS');
+    const winRate = completed.length > 0 ? (wins.length / completed.length) * 100 : 0;
 
     const settledTradePips = (t: SharedTrade) =>
       (Number(t.partialPips) || 0) + (Number(t.resultPips) || 0);
 
-    const netPips = decided.reduce((sum, t) => sum + settledTradePips(t), 0);
+    const netPips = pipsScope.reduce((sum, t) => sum + settledTradePips(t), 0);
     const grossWinPips = wins.reduce(
       (sum, t) => sum + Math.max(0, settledTradePips(t)),
       0
@@ -117,7 +118,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
         ? rrList.reduce((a, b) => a + b, 0) / rrList.length
         : 0;
 
-    const chronological = [...decided].sort((a, b) => a.createdAt - b.createdAt);
+    const chronological = [...pipsScope].sort((a, b) => a.createdAt - b.createdAt);
     const curve = [0];
     let running = 0;
     let peak = 0;
@@ -141,15 +142,15 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
     >();
 
     filteredTrades.forEach((t) => {
-      const isDecided =
+      const isPipsScope =
         t.status === 'TP1_HIT' ||
         t.status === 'CLOSED_WIN' ||
         t.status === 'CLOSED_LOSS';
-      const settledPips = isDecided ? settledTradePips(t) : 0;
+      const settledPips = isPipsScope ? settledTradePips(t) : 0;
       const curr = bySymbol.get(t.symbol) ?? { count: 0, pips: 0, wins: 0 };
       curr.count += 1;
       curr.pips += settledPips;
-      if (t.status === 'CLOSED_WIN' || t.status === 'TP1_HIT') curr.wins += 1;
+      if (t.status === 'CLOSED_WIN') curr.wins += 1;
       bySymbol.set(t.symbol, curr);
 
       const d = new Date(t.createdAt);
@@ -169,7 +170,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
       };
       m.count += 1;
       m.pips += settledPips;
-      if (t.status === 'CLOSED_WIN' || t.status === 'TP1_HIT') m.wins += 1;
+      if (t.status === 'CLOSED_WIN') m.wins += 1;
       if (t.status === 'CLOSED_LOSS') m.losses += 1;
       byMonth.set(monthKey, m);
 
@@ -182,7 +183,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
       };
       st.count += 1;
       st.pips += settledPips;
-      if (t.status === 'CLOSED_WIN' || t.status === 'TP1_HIT') {
+      if (t.status === 'CLOSED_WIN') {
         st.decided += 1;
         st.wins += 1;
       } else if (t.status === 'CLOSED_LOSS') {
@@ -202,7 +203,7 @@ export const PerformanceView: React.FC<PerformanceViewProps> = ({ trades }) => {
 
     return {
       totalShared: filteredTrades.length,
-      decidedCount: decided.length,
+      decidedCount: completed.length,
       winCount: wins.length,
       lossCount: losses.length,
       winRate,

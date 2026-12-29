@@ -30,7 +30,7 @@ test('signal SVG renders premium branding, pending status, metadata, and supplie
   assert.match(svg, />2650\.00</);
   assert.match(svg, />STOP LOSS</);
   assert.match(svg, />2640\.00</);
-  assert.match(svg, />TP1</);
+  assert.match(svg, />TP</);
   assert.doesNotMatch(svg, />TP2</);
   assert.doesNotMatch(svg, /#D4AF37|#FBBF24|#F4C44E/);
 });
@@ -104,6 +104,21 @@ test('VIP signal SVG masks levels and pending distance even if supplied', () => 
     distanceToEntry: 'PRIVATE_DISTANCE',
   });
 
+  test('single-target signal SVG labels the only target as TP, not TP1', () => {
+    const svg = buildSignalCardSvg({
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      status: 'ACTIVE',
+      entryPrice: '2350.00',
+      stopLoss: '2340.00',
+      tp1: '2360.00',
+      tp2: '',
+    });
+    assert.match(svg, />TP<\/text>/);
+    assert.doesNotMatch(svg, />TP1<\/text>/);
+  });
+
   assert.match(svg, /PENDING ORDER/);
   assert.doesNotMatch(
     svg,
@@ -125,6 +140,18 @@ test('TP1 outcome presents secured pips separately from runner pips', () => {
   assert.match(svg, /\+42\.5 PIPS/);
   assert.match(svg, /\+18 PIPS/);
   assert.doesNotMatch(svg, /\+60\.5 PIPS/);
+});
+
+test('full target outcome card presents FULL TP HIT', () => {
+  const svg = buildOutcomeCardSvg({
+    symbol: 'XAU/USD',
+    side: 'BUY',
+    status: 'CLOSED_WIN',
+    outcomeHint: 'FULL_TP_HIT',
+    resultPips: 100,
+  });
+  assert.match(svg, /FULL TP HIT/);
+  assert.doesNotMatch(svg, /TP1 SECURED|TP2 HIT/);
 });
 
 test('TP1 card displays genuine floating pips separately from secured and result pips', () => {

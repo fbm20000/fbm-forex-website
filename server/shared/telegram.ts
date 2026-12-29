@@ -2436,6 +2436,7 @@ export async function dispatchOwnerAlerts(options: {
         : undefined;
     const rawOutcomeHint = cleanStr(body.outcomeHint, 20).toUpperCase();
     const outcomeHint: TradeAlertOutcomeHint | undefined =
+      rawOutcomeHint === 'FULL_TP_HIT' ||
       rawOutcomeHint === 'TP2_HIT' ||
       rawOutcomeHint === 'BREAKEVEN' ||
       rawOutcomeHint === 'MANUAL_CLOSE'
@@ -2488,6 +2489,7 @@ export async function dispatchOwnerAlerts(options: {
             ...(status === 'TP1_HIT' && !isVip && floatingPips !== undefined
               ? { floatingPips }
               : {}),
+            ...(outcomeHint ? { outcomeHint } : {}),
             timeframe,
             isVip,
           });
@@ -2547,6 +2549,7 @@ export async function dispatchOwnerAlerts(options: {
               status,
               resultPips,
               partialPips,
+              ...(outcomeHint ? { outcomeHint } : {}),
               timeframe,
               isVip: true,
             });
