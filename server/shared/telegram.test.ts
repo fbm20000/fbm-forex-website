@@ -11,12 +11,136 @@ import {
 import { dispatchOwnerAlerts, type DispatchPayload } from './telegram.js';
 
 interface CapturedTelegramCall {
-  operation: 'sendPhoto' | 'sendMessage';
+  operation:
+    | 'sendPhoto'
+    | 'sendMessage'
+    | 'editMessageMedia'
+    | 'editMessageCaption'
+    | 'editMessageText';
   chatId: string;
   photoUrl?: string;
   photoFileName?: string;
   photoBuffer?: Buffer;
   messageText?: string;
+}
+
+async function captureEditExistingDispatch(
+  body: DispatchPayload,
+  editResponse:
+    | { status: number; ok: boolean; description?: string }
+    | 'network-error'
+): Promise<{
+  calls: CapturedTelegramCall[];
+  result: Record<string, unknown>;
+}> {
+  const calls: CapturedTelegramCall[] = [];
+  const envValues = new Map<string, string | undefined>();
+  const envOverrides: Record<string, string> = {
+    TELEGRAM_BOT_TOKEN: 'local-test-token',
+    TELEGRAM_CHAT_ID: 'public-test-chat',
+    TELEGRAM_VIP_CHAT_ID: 'vip-test-chat',
+    ENABLE_EMAIL_ALERTS: 'false',
+  };
+  for (const [key, value] of Object.entries(envOverrides)) {
+    envValues.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const requestUrl = String(input);
+    const operation = requestUrl.endsWith('/editMessageMedia')
+      ? 'editMessageMedia'
+      : requestUrl.endsWith('/editMessageCaption')
+      ? 'editMessageCaption'
+      : requestUrl.endsWith('/editMessageText')
+      ? 'editMessageText'
+      : requestUrl.endsWith('/sendPhoto')
+      ? 'sendPhoto'
+      : 'sendMessage';
+    const requestBody = init?.body;
+    let chatId = '';
+    let messageText: string | undefined;
+    let photoBuffer: Buffer | undefined;
+    let photoFileName: string | undefined;
+    if (requestBody instanceof FormData) {
+      chatId = String(requestBody.get('chat_id') || '');
+      const media = requestBody.get('media');
+      if (typeof media === 'string') {
+        const parsed = JSON.parse(media) as { caption?: unknown };
+        if (typeof parsed.caption === 'string') messageText = parsed.caption;
+      }
+      const photo = requestBody.get('photo');
+      if (photo instanceof Blob) {
+        photoBuffer = Buffer.from(await photo.arrayBuffer());
+        photoFileName =
+          'name' in photo && typeof photo.name === 'string' ? photo.name : '';
+      }
+    } else if (typeof requestBody === 'string') {
+      const parsed = JSON.parse(requestBody) as {
+        chat_id?: unknown;
+        media?: { caption?: unknown };
+        caption?: unknown;
+        text?: unknown;
+      };
+      chatId = String(parsed.chat_id || '');
+      if (typeof parsed.media?.caption === 'string') {
+        messageText = parsed.media.caption;
+      } else if (typeof parsed.caption === 'string') {
+        messageText = parsed.caption;
+      } else if (typeof parsed.text === 'string') {
+        messageText = parsed.text;
+      }
+    }
+    calls.push({
+      operation,
+      chatId,
+      messageText,
+      photoBuffer,
+      photoFileName,
+    });
+    if (editResponse === 'network-error') {
+      throw new TypeError('fetch failed network timeout');
+    }
+    return new Response(
+      JSON.stringify({
+        ok: editResponse.ok,
+        description: editResponse.description,
+        result:
+          editResponse.ok
+            ? {
+                message_id: 123,
+                chat: { id: chatId },
+              }
+            : undefined,
+      }),
+      {
+        status: editResponse.status,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
+  };
+
+  let result: Record<string, unknown> = {};
+  try {
+    const dispatch = await dispatchOwnerAlerts({
+      ownerUser: {
+        uid: 'test-owner',
+        email: 'owner@example.com',
+        emailVerified: true,
+      },
+      body,
+      requestOriginMeta: {},
+    });
+    result = dispatch.body;
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of envValues) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  return { calls, result };
 }
 
 async function captureTelegramDispatch(
@@ -661,6 +785,182 @@ test('explicitly public custom images remain unchanged', async () => {
   const publicText = messageTextFor(calls, 'public-test-chat');
   assert.match(publicText, /PRIVATE_ENTRY_123/);
   assert.match(publicText, /PRIVATE_NOTE_SECRET/);
+});
+
+test('editing an existing public signal post replaces media with latest levels', async () => {
+  const { calls, result } = await captureEditExistingDispatch(
+    {
+      alertType: 'TRADE',
+      eventKind: 'TRADE_UPDATE',
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      timeframe: '1H',
+      status: 'ACTIVE',
+      entryPrice: '4360.00',
+      stopLoss: '4310.00',
+      tp1: '4390.00',
+      tp2: '4410.00',
+      isVip: false,
+      targetChannel: 'FREE_ONLY',
+      snapshotUrl: 'https://images.example.invalid/old-signal-card.png',
+      editExistingMessage: true,
+      existingMessageRefs: ['free:123'],
+    },
+    { status: 200, ok: true }
+  );
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].operation, 'editMessageMedia');
+  assert.equal(calls[0].chatId, 'public-test-chat');
+  assert.ok(calls[0].photoBuffer);
+  assert.equal(calls[0].photoUrl, undefined);
+  assert.match(calls[0].messageText ?? '', /4360\.00|XAU\/USD/);
+  assert.equal(result.telegramEdited, true);
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.operation === 'sendPhoto' || call.operation === 'sendMessage'
+    ),
+    false
+  );
+});
+
+test('editing an existing VIP signal post replaces private media and public teaser safely', async () => {
+  const { calls, result } = await captureEditExistingDispatch(
+    {
+      alertType: 'TRADE',
+      eventKind: 'TRADE_UPDATE',
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      timeframe: '1H',
+      status: 'ACTIVE',
+      entryPrice: '4360.00',
+      stopLoss: '4310.00',
+      tp1: '4390.00',
+      tp2: '4410.00',
+      isVip: true,
+      targetChannel: 'AUTO',
+      snapshotUrl: 'https://images.example.invalid/old-vip-signal-card.png',
+      editExistingMessage: true,
+      existingMessageRefs: ['vip:456', 'free:123'],
+    },
+    { status: 200, ok: true }
+  );
+
+  const mediaCalls = calls.filter(
+    (call) => call.operation === 'editMessageMedia'
+  );
+  assert.equal(mediaCalls.length, 2);
+  assert.ok(
+    mediaCalls.some((call) => call.chatId === 'vip-test-chat')
+  );
+  assert.ok(
+    mediaCalls.some((call) => call.chatId === 'public-test-chat')
+  );
+  assert.equal(
+    calls.some(
+      (call) =>
+        call.operation === 'sendPhoto' || call.operation === 'sendMessage'
+    ),
+    false
+  );
+  assert.equal(result.telegramEdited, true);
+});
+
+test('missing edit refs do not fall back to duplicate sends', async () => {
+  const { calls, result } = await captureEditExistingDispatch(
+    {
+      alertType: 'TRADE',
+      eventKind: 'TRADE_UPDATE',
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      timeframe: '1H',
+      status: 'ACTIVE',
+      entryPrice: '4360.00',
+      stopLoss: '4310.00',
+      tp1: '4390.00',
+      isVip: false,
+      targetChannel: 'FREE_ONLY',
+      editExistingMessage: true,
+      existingMessageRefs: [],
+    },
+    { status: 200, ok: true }
+  );
+
+  assert.equal(calls.length, 0);
+  assert.equal(result.telegramEdited, false);
+  assert.equal(result.telegramStatus, 'failed');
+  assert.match(
+    String(result.telegramError ?? ''),
+    /missing or invalid|duplicate/i
+  );
+});
+
+test('failed existing-media edits retry safely and never send duplicates', async () => {
+  const retryable = await captureEditExistingDispatch(
+    {
+      alertType: 'TRADE',
+      eventKind: 'TRADE_UPDATE',
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      timeframe: '1H',
+      status: 'ACTIVE',
+      entryPrice: '4360.00',
+      stopLoss: '4310.00',
+      tp1: '4390.00',
+      isVip: false,
+      targetChannel: 'FREE_ONLY',
+      snapshotUrl: 'https://images.example.invalid/old-signal-card.png',
+      editExistingMessage: true,
+      existingMessageRefs: ['free:123'],
+    },
+    { status: 429, ok: false, description: 'Too Many Requests' }
+  );
+  assert.equal(retryable.calls.length, 1);
+  assert.equal(retryable.calls[0].operation, 'editMessageMedia');
+  assert.equal(retryable.result.telegramRetryable, true);
+  assert.equal(
+    retryable.calls.some(
+      (call) =>
+        call.operation === 'sendPhoto' || call.operation === 'sendMessage'
+    ),
+    false
+  );
+
+  const ambiguous = await captureEditExistingDispatch(
+    {
+      alertType: 'TRADE',
+      eventKind: 'TRADE_UPDATE',
+      symbol: 'XAU/USD',
+      side: 'BUY',
+      orderType: 'MARKET',
+      timeframe: '1H',
+      status: 'ACTIVE',
+      entryPrice: '4360.00',
+      stopLoss: '4310.00',
+      tp1: '4390.00',
+      isVip: false,
+      targetChannel: 'FREE_ONLY',
+      snapshotUrl: 'https://images.example.invalid/old-signal-card.png',
+      editExistingMessage: true,
+      existingMessageRefs: ['free:123'],
+    },
+    'network-error'
+  );
+  assert.equal(ambiguous.calls.length, 1);
+  assert.equal(ambiguous.calls[0].operation, 'editMessageMedia');
+  assert.equal(ambiguous.result.telegramRetryable, false);
+  assert.equal(
+    ambiguous.calls.some(
+      (call) =>
+        call.operation === 'sendPhoto' || call.operation === 'sendMessage'
+    ),
+    false
+  );
 });
 
 test('missing or ambiguous VIP classification is never dispatched publicly', async () => {

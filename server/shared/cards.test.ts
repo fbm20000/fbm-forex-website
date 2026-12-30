@@ -12,7 +12,7 @@ test('signal and outcome SVGs render to PNG buffers through the shared card pipe
     symbol: 'XAU/USD',
     side: 'BUY',
     orderType: 'LIMIT',
-    status: 'ACTIVE',
+    status: 'ACTIVE' as const,
     timeframe: '1H',
     entryPrice: '2650.00',
     stopLoss: '2640.00',
@@ -55,4 +55,40 @@ test('signal and outcome SVGs render to PNG buffers through the shared card pipe
   assert.notDeepEqual(updatedSignal.buffer, signal.buffer);
   assert.equal(signal.fileName, 'xauusd-buy-limit.png');
   assert.equal(outcome.fileName, 'xauusd-tp1_hit.png');
+});
+
+test('signal card cache keys change for every saved level', async () => {
+  const base = {
+    symbol: 'XAU/USD',
+    side: 'BUY' as const,
+    orderType: 'MARKET' as const,
+    status: 'ACTIVE',
+    timeframe: '1H',
+    entryPrice: '4350.00',
+    stopLoss: '4320.00',
+    tp1: '4380.00',
+    tp2: '4400.00',
+  };
+  const original = await renderSignalCardPngBuffer(base);
+  const entryChanged = await renderSignalCardPngBuffer({
+    ...base,
+    entryPrice: '4360.00',
+  });
+  const slChanged = await renderSignalCardPngBuffer({
+    ...base,
+    stopLoss: '4310.00',
+  });
+  const tp1Changed = await renderSignalCardPngBuffer({
+    ...base,
+    tp1: '4390.00',
+  });
+  const tp2Changed = await renderSignalCardPngBuffer({
+    ...base,
+    tp2: '4410.00',
+  });
+
+  assert.notDeepEqual(entryChanged.buffer, original.buffer);
+  assert.notDeepEqual(slChanged.buffer, original.buffer);
+  assert.notDeepEqual(tp1Changed.buffer, original.buffer);
+  assert.notDeepEqual(tp2Changed.buffer, original.buffer);
 });

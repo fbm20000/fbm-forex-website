@@ -4560,25 +4560,151 @@ export default function App() {
       );
 
       if (updates.notifyTelegram !== false) {
+        let latestDispatchTrade: SharedTrade = {
+          ...trade,
+          status: nextStatus,
+          ...(updates.resetToActive
+            ? { resultPips: undefined, partialPips: undefined }
+            : {}),
+          orderType: updates.orderType,
+          setupType: updates.setupType,
+          entryPrice: updates.entryPrice,
+          stopLoss: updates.stopLoss,
+          tp1: cleanTp1,
+          tp2: cleanTp2,
+          riskPct: updates.riskPct,
+          notes: updates.notes,
+          snapshotUrl: resolvedSnapshotUrl,
+          isVip: updates.isVip,
+          telegramTarget: nextTarget,
+        };
+        try {
+          const latestTradeSnapshot = await getDoc(doc(db, 'sharedTrades', trade.id));
+          const latestTradeData = latestTradeSnapshot.data();
+          if (latestTradeSnapshot.exists() && latestTradeData) {
+            let latestEntry = updates.entryPrice;
+            let latestStopLoss = updates.stopLoss;
+            let latestTp1 = cleanTp1;
+            let latestTp2 = cleanTp2;
+            let latestNotes = updates.notes;
+            let latestSnapshot = resolvedSnapshotUrl;
+            let latestIsVip =
+              typeof latestTradeData.isVip === 'boolean'
+                ? latestTradeData.isVip
+                : updates.isVip;
+
+            if (latestIsVip) {
+              const latestVipSnapshot = await getDoc(doc(db, 'vipPayloads', trade.id));
+              const latestVipData = latestVipSnapshot.data();
+              if (latestVipSnapshot.exists() && latestVipData) {
+                latestEntry =
+                  typeof latestVipData.entryPrice === 'string'
+                    ? latestVipData.entryPrice
+                    : latestEntry;
+                latestStopLoss =
+                  typeof latestVipData.stopLoss === 'string'
+                    ? latestVipData.stopLoss
+                    : latestStopLoss;
+                latestTp1 =
+                  typeof latestVipData.tp1 === 'string'
+                    ? latestVipData.tp1
+                    : latestTp1;
+                latestTp2 =
+                  typeof latestVipData.tp2 === 'string'
+                    ? latestVipData.tp2
+                    : latestTp2;
+                latestNotes =
+                  typeof latestVipData.notes === 'string'
+                    ? latestVipData.notes
+                    : latestNotes;
+                latestSnapshot =
+                  typeof latestVipData.snapshotUrl === 'string'
+                    ? latestVipData.snapshotUrl
+                    : latestSnapshot;
+              }
+            } else {
+              latestEntry =
+                typeof latestTradeData.entryPrice === 'string'
+                  ? latestTradeData.entryPrice
+                  : latestEntry;
+              latestStopLoss =
+                typeof latestTradeData.stopLoss === 'string'
+                  ? latestTradeData.stopLoss
+                  : latestStopLoss;
+              latestTp1 =
+                typeof latestTradeData.tp1 === 'string'
+                  ? latestTradeData.tp1
+                  : latestTp1;
+              latestTp2 =
+                typeof latestTradeData.tp2 === 'string'
+                  ? latestTradeData.tp2
+                  : latestTp2;
+              latestNotes =
+                typeof latestTradeData.notes === 'string'
+                  ? latestTradeData.notes
+                  : latestNotes;
+              latestSnapshot =
+                typeof latestTradeData.snapshotUrl === 'string'
+                  ? latestTradeData.snapshotUrl
+                  : latestSnapshot;
+            }
+
+            latestDispatchTrade = {
+              ...latestDispatchTrade,
+              status:
+                typeof latestTradeData.status === 'string'
+                  ? (latestTradeData.status as TradeStatus)
+                  : nextStatus,
+              orderType:
+                latestTradeData.orderType === 'OFF' ||
+                latestTradeData.orderType === 'MARKET' ||
+                latestTradeData.orderType === 'LIMIT'
+                  ? latestTradeData.orderType
+                  : updates.orderType,
+              setupType:
+                typeof latestTradeData.setupType === 'string'
+                  ? (latestTradeData.setupType as SetupType)
+                  : updates.setupType,
+              timeframe:
+                latestTradeData.timeframe === '5m' ||
+                latestTradeData.timeframe === '15m' ||
+                latestTradeData.timeframe === '1H' ||
+                latestTradeData.timeframe === '4H' ||
+                latestTradeData.timeframe === '1D'
+                  ? latestTradeData.timeframe
+                  : trade.timeframe,
+              symbol:
+                typeof latestTradeData.symbol === 'string'
+                  ? latestTradeData.symbol
+                  : trade.symbol,
+              entryPrice: latestEntry,
+              stopLoss: latestStopLoss,
+              tp1: latestTp1,
+              tp2: latestTp2,
+              riskPct:
+                typeof latestTradeData.riskPct === 'string'
+                  ? latestTradeData.riskPct
+                  : updates.riskPct,
+              notes: latestNotes,
+              snapshotUrl: latestSnapshot,
+              isVip: latestIsVip,
+              telegramTarget:
+                latestTradeData.telegramTarget === 'AUTO' ||
+                latestTradeData.telegramTarget === 'FREE_ONLY' ||
+                latestTradeData.telegramTarget === 'VIP_ONLY' ||
+                latestTradeData.telegramTarget === 'BOTH'
+                  ? latestTradeData.telegramTarget
+                  : nextTarget,
+            };
+          }
+        } catch (readErr) {
+          console.error(
+            'Unable to reload latest trade data before Telegram edit; using successfully saved edit values.',
+            readErr
+          );
+        }
         await handleBroadcastTradeAlert(
-          {
-            ...trade,
-            status: nextStatus,
-            ...(updates.resetToActive
-              ? { resultPips: undefined, partialPips: undefined }
-              : {}),
-            orderType: updates.orderType,
-            setupType: updates.setupType,
-            entryPrice: updates.entryPrice,
-            stopLoss: updates.stopLoss,
-            tp1: cleanTp1,
-            tp2: cleanTp2,
-            riskPct: updates.riskPct,
-            notes: updates.notes,
-            snapshotUrl: resolvedSnapshotUrl,
-            isVip: updates.isVip,
-            telegramTarget: nextTarget,
-          },
+          latestDispatchTrade,
           'TRADE_UPDATE',
           true,
           Boolean(updates.includeLinks),

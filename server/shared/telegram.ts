@@ -2509,6 +2509,29 @@ export async function dispatchOwnerAlerts(options: {
       status === 'IN_PROFIT'
     ) {
       tradePhotoSource = null;
+    } else if (eventKind === 'TRADE_UPDATE') {
+      try {
+        const { buffer, fileName } = await renderSignalCardPngBuffer({
+          symbol,
+          side,
+          orderType,
+          status,
+          timeframe,
+          entryPrice,
+          stopLoss,
+          tp1,
+          tp2,
+          isVip: false,
+        });
+        tradePhotoSource = {
+          kind: 'buffer',
+          buffer,
+          fileName,
+          mimeType: 'image/png',
+        };
+      } catch {
+        tradePhotoSource = null;
+      }
     } else {
       tradePhotoSource = await resolveTradePhotoSource(snapshotUrl, {
         symbol,
@@ -2730,10 +2753,11 @@ export async function dispatchOwnerAlerts(options: {
   const originalMessageRefsByChannel = new Map<'free' | 'vip', string>();
   const tradeReplyResults: TelegramTradeDeliveryResult[] = [];
   let telegramEdited = false;
+  let telegramEditRetryable = false;
   let originalMessageRefs: string[] = [];
   let originalMessageRefsPersisted: boolean | undefined;
 
-  if (isTradeUpdateReply && tgToken) {
+  if ((isTradeUpdateReply || editExistingTradeUpdate) && tgToken) {
     if (!tradeId) {
       console.warn('Telegram trade update skipped: missing internal trade ID.');
     } else {
@@ -2766,19 +2790,38 @@ export async function dispatchOwnerAlerts(options: {
   const rawEditRefs = Array.isArray(body.existingMessageRefs)
     ? body.existingMessageRefs
     : [];
-  const firstEditRefId = (channelKind: 'free' | 'vip'): number | null => {
+  const firstEditRef = (
+    channelKind: 'free' | 'vip'
+  ): { chatId: string; messageId: number } | null => {
+    const original = originalMessageRefs
+      .map(parseTelegramTradeOriginalMessageRef)
+      .find((ref) => ref?.channel === channelKind);
+    if (original) {
+      return {
+        chatId: original.chatId,
+        messageId: original.messageId,
+      };
+    }
     for (const item of rawEditRefs) {
       if (typeof item !== 'string') continue;
       const m = item.trim().match(/^(free|vip):(\d{1,20})$/i);
       if (!m || m[1].toLowerCase() !== channelKind) continue;
       const parsedId = Number(m[2]);
-      if (Number.isSafeInteger(parsedId) && parsedId > 0) return parsedId;
+      if (Number.isSafeInteger(parsedId) && parsedId > 0) {
+        const fallbackChatId =
+          channelKind === 'free' ? tgChatId : tgVipChatId;
+        if (!fallbackChatId) return null;
+        return {
+          chatId: fallbackChatId,
+          messageId: parsedId,
+        };
+      }
     }
     return null;
   };
   const editMsgIdByKind = {
-    free: isEditMode ? firstEditRefId('free') : null,
-    vip: isEditMode ? firstEditRefId('vip') : null,
+    free: isEditMode ? firstEditRef('free')?.messageId ?? null : null,
+    vip: isEditMode ? firstEditRef('vip')?.messageId ?? null : null,
   };
 
   const recordMessageRef = (
@@ -2819,28 +2862,42 @@ export async function dispatchOwnerAlerts(options: {
     targetChatId: string,
     messageId: number,
     messageHtml: string,
-    markup: typeof replyMarkup
+    markup: typeof replyMarkup,
+    photoSource: typeof tradePhotoSource,
+    headline: string
   ): Promise<{
     ok: boolean;
     edited?: boolean;
     messageIds?: number[];
     chatId?: string;
-    fallbackToSend?: boolean;
+    error?: string;
+    retryable?: boolean;
   }> => {
     if (!tgToken || !targetChatId || !messageId) {
-      return { ok: false, fallbackToSend: true };
+      return {
+        ok: false,
+        error: 'Missing Telegram credentials or existing message ID.',
+        retryable: false,
+      };
     }
     const base = `https://api.telegram.org/bot${encodeURIComponent(tgToken)}`;
 
     const callEdit = async (
-      method: 'editMessageCaption' | 'editMessageText',
-      payload: Record<string, unknown>
+      method:
+        | 'editMessageCaption'
+        | 'editMessageText'
+        | 'editMessageMedia',
+      payload: Record<string, unknown> | FormData
     ) => {
       try {
         const resp = await fetch(`${base}/${method}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          ...(payload instanceof FormData
+            ? { body: payload }
+            : {
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              }),
           signal: AbortSignal.timeout(6000),
         });
         const json = (await resp.json().catch(() => ({}))) as {
@@ -2863,15 +2920,85 @@ export async function dispatchOwnerAlerts(options: {
         }
         return {
           ok: false as const,
+          error: String(json.description || `Telegram HTTP ${resp.status}`).slice(
+            0,
+            180
+          ),
+          retryable:
+            resp.status === 429 ||
+            desc.includes('too many requests') ||
+            desc.includes('retry after'),
           noCaption:
             desc.includes('no caption') ||
             desc.includes('there is no media') ||
             desc.includes('no text in the message'),
         };
       } catch {
-        return { ok: false as const, noCaption: false };
+        return {
+          ok: false as const,
+          error:
+            'Telegram edit response was ambiguous after a network/timeout failure; automatic retry was stopped.',
+          retryable: false,
+          noCaption: false,
+        };
       }
     };
+
+    if (photoSource) {
+      const mediaCaption =
+        messageHtml.length <= 1024
+          ? messageHtml
+          : `📊 <b>${escapeHtml(headline)}</b>`;
+      const media = {
+        type: 'photo',
+        media:
+          photoSource.kind === 'remote'
+            ? photoSource.url
+            : 'attach://photo',
+        caption: mediaCaption,
+        parse_mode: 'HTML',
+      };
+      let payload: Record<string, unknown> | FormData;
+      if (photoSource.kind === 'remote') {
+        payload = {
+          chat_id: targetChatId,
+          message_id: messageId,
+          media,
+          ...(markup ? { reply_markup: markup } : {}),
+        };
+      } else {
+        const buf =
+          photoSource.kind === 'buffer'
+            ? photoSource.buffer
+            : fs.readFileSync(photoSource.filePath);
+        payload = new FormData();
+        payload.append('chat_id', targetChatId);
+        payload.append('message_id', String(messageId));
+        payload.append('media', JSON.stringify(media));
+        if (markup) payload.append('reply_markup', JSON.stringify(markup));
+        payload.append(
+          'photo',
+          new Blob([new Uint8Array(buf)], { type: photoSource.mimeType }),
+          photoSource.fileName
+        );
+      }
+      const mediaRes = await callEdit('editMessageMedia', payload);
+      if (mediaRes.ok) {
+        return {
+          ok: true,
+          edited: true,
+          messageIds: [messageId],
+          chatId: mediaRes.chatId,
+        };
+      }
+      return {
+        ok: false,
+        error:
+          mediaRes.error ||
+          'Telegram could not replace the existing signal-card photo.',
+        retryable: mediaRes.retryable === true,
+      };
+    }
 
     if (messageHtml.length <= 1024) {
       const capRes = await callEdit('editMessageCaption', {
@@ -2890,7 +3017,11 @@ export async function dispatchOwnerAlerts(options: {
         };
       }
       if (!capRes.noCaption) {
-        return { ok: false, fallbackToSend: true };
+        return {
+          ok: false,
+          error: capRes.error || 'Telegram could not edit the existing caption.',
+          retryable: capRes.retryable === true,
+        };
       }
     }
 
@@ -2910,7 +3041,11 @@ export async function dispatchOwnerAlerts(options: {
         chatId: txtRes.chatId,
       };
     }
-    return { ok: false, fallbackToSend: true };
+    return {
+      ok: false,
+      error: txtRes.error || 'Telegram could not edit the existing text.',
+      retryable: txtRes.retryable === true,
+    };
   };
 
   const deliverToTelegramChat = async (
@@ -2925,22 +3060,43 @@ export async function dispatchOwnerAlerts(options: {
     edited?: boolean;
     error?: string;
     retryable?: boolean;
+    missingOriginal?: boolean;
     messageIds?: number[];
     chatId?: string;
   }> => {
     if (!tgToken || !targetChatId) {
       return { ok: false, error: 'Missing Telegram credentials' };
     }
+    if (editExistingTradeUpdate && editMessageId === null) {
+      return {
+        ok: false,
+        error:
+          'Original Telegram message reference is missing or invalid; no duplicate message was sent.',
+        retryable: false,
+        missingOriginal: true,
+      };
+    }
     if (editMessageId !== null) {
       const editRes = await tryEditTelegramMessage(
         targetChatId,
         editMessageId,
         messageHtml,
-        markup
+        markup,
+        photoSource,
+        headline
       );
       if (editRes.ok) {
         return editRes;
       }
+      telegramEditRetryable =
+        telegramEditRetryable || editRes.retryable === true;
+      return {
+        ok: false,
+        error:
+          editRes.error ||
+          'Telegram could not update the existing signal-card message.',
+        retryable: editRes.retryable === true,
+      };
     }
 
     const sendText = async (): Promise<globalThis.Response> =>
@@ -3152,6 +3308,25 @@ export async function dispatchOwnerAlerts(options: {
     chatId?: string;
   }> => {
     if (!isTradeUpdateReply) {
+      if (editExistingTradeUpdate) {
+        const editRef = firstEditRef(channel);
+        if (!editRef) {
+          return {
+            ok: false,
+            error:
+              'Original Telegram message reference is missing or invalid; no duplicate message was sent.',
+            retryable: false,
+            missingOriginal: true,
+          };
+        }
+        return deliverToTelegramChat(
+          editRef.chatId,
+          messageHtml,
+          photoSource,
+          markup,
+          editRef.messageId
+        );
+      }
       return deliverToTelegramChat(
         targetChatId,
         messageHtml,
@@ -3981,8 +4156,11 @@ export async function dispatchOwnerAlerts(options: {
         ).finally(() => originalMessageRefsPersistence);
 
   const telegramRetryable =
-    isTradeUpdateReply &&
-    canSafelyRetryTelegramTradeUpdate(tradeReplyResults);
+    isTradeUpdateReply
+      ? canSafelyRetryTelegramTradeUpdate(tradeReplyResults)
+      : editExistingTradeUpdate
+        ? telegramEditRetryable
+        : false;
 
   return {
     ok: true,
@@ -3999,7 +4177,9 @@ export async function dispatchOwnerAlerts(options: {
       emailStatus,
       telegramError,
       vipTelegramError,
-      ...(isTradeUpdateReply ? { telegramRetryable } : {}),
+      ...(isTradeUpdateReply || editExistingTradeUpdate
+        ? { telegramRetryable }
+        : {}),
       emailError,
       webPushStatus: webPushResult.status,
       webPushSentCount: webPushResult.sentCount,
