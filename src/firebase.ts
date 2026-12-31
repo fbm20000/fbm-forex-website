@@ -22,6 +22,8 @@ export enum OperationType {
 
 export interface FirestoreErrorInfo {
   error: string;
+  errorCode?: string;
+  context?: string;
   operationType: OperationType;
   path: string | null;
   authInfo: {
@@ -40,10 +42,20 @@ export interface FirestoreErrorInfo {
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  context?: string
 ): never {
+  const errorCode =
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+      ? error.code
+      : undefined;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
+    ...(errorCode !== undefined ? { errorCode } : {}),
+    ...(context ? { context } : {}),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,

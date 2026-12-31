@@ -71,6 +71,10 @@ import {
   VIP_LOCKED_TRADE_VALUE,
   VIP_MASKED_TRADE_NOTES,
 } from './utils/sharedTradeVisibility';
+import {
+  getShareTradeNearTpSettings,
+  runShareTradeIfPipSettingsValid,
+} from './utils/shareTradePipValidation';
 
 const ShareTradeModal = lazy(() =>
   import('./components/ShareTradeModal').then((m) => ({
@@ -4161,91 +4165,150 @@ export default function App() {
       return;
     }
 
-    const cleanTp1 = draft.tp1?.trim().slice(0, 24);
-    const cleanTp2 = draft.tp2?.trim().slice(0, 24);
-    if (!cleanTp1 && !cleanTp2) {
-      showToast('At least TP1 or TP2 is required to publish a trade setup.');
+    const nearTpSettings = getShareTradeNearTpSettings({
+      tp1: draft.tp1,
+      tp2: draft.tp2,
+      autoNearTp1Enabled: Boolean(draft.autoNearTp1Enabled),
+      autoNearTp2Enabled: Boolean(draft.autoNearTp2Enabled),
+      autoNearTpBufferPips: draft.autoNearTpBufferPips,
+    });
+    if (nearTpSettings.valid === false) {
+      showToast(nearTpSettings.error.message);
       return;
     }
 
-    const tradeId = `trd_${Date.now()}_${firebaseUser.uid.slice(0, 6)}`;
-    const initEventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
-    const path = `sharedTrades/${tradeId}`;
-    const orderTypeVal: OrderType = draft.orderType ?? 'OFF';
-    const hasCustomSnap =
-      Boolean(draft.snapshotUrl?.trim()) &&
-      !isDefaultSignalImageUrl(draft.snapshotUrl);
-    const resolvedSnapshotUrl = (
-      hasCustomSnap
-        ? draft.snapshotUrl!.trim()
-        : getDefaultSignalImage(draft.side, draft.symbol, orderTypeVal)
-    ).slice(0, 500);
-    const cleanNotes = draft.notes.slice(0, 1000);
-    const resolvedTarget: TelegramTargetChannel = draft.targetChannel ?? 'AUTO';
-    const validProfitPips =
-      typeof draft.autoProfitPips === 'number' &&
-      Number.isFinite(draft.autoProfitPips) &&
-      draft.autoProfitPips > 0
-        ? draft.autoProfitPips
-        : undefined;
-    const validNearBuffer =
-      typeof draft.autoNearTpBufferPips === 'number' &&
-      Number.isFinite(draft.autoNearTpBufferPips) &&
-      draft.autoNearTpBufferPips > 0
-        ? draft.autoNearTpBufferPips
-        : undefined;
-    const autoFlagsPayload = {
-      autoTriggerAlerts: Boolean(draft.autoTriggerAlerts),
-      telegramTarget: resolvedTarget,
-      autoProfitAlertEnabled: Boolean(draft.autoProfitAlertEnabled && validProfitPips),
-      ...(validProfitPips !== undefined ? { autoProfitPips: validProfitPips } : {}),
-      autoProfitMoveSlBe: Boolean(draft.autoProfitMoveSlBe),
-      autoTp1MoveSlBe: draft.autoTp1MoveSlBe !== false,
-      autoNearTp1Enabled: Boolean(draft.autoNearTp1Enabled),
-      autoNearTp2Enabled: Boolean(draft.autoNearTp2Enabled),
-      ...(validNearBuffer !== undefined ? { autoNearTpBufferPips: validNearBuffer } : {}),
-    };
+    await runShareTradeIfPipSettingsValid(
+      {
+        autoProfitPips: draft.autoProfitAlertEnabled
+          ? draft.autoProfitPips
+          : undefined,
+        autoNearTpBufferPips: nearTpSettings.autoNearTpBufferPips,
+      },
+      (error) => showToast(error.message),
+      async () => {
+        const cleanTp1 = draft.tp1?.trim().slice(0, 24);
+        const cleanTp2 = draft.tp2?.trim().slice(0, 24);
+        if (!cleanTp1 && !cleanTp2) {
+          showToast('At least TP1 or TP2 is required to publish a trade setup.');
+          return;
+        }
 
-    try {
-      const batch = writeBatch(db);
-      if (draft.isVip) {
-        batch.set(doc(db, 'sharedTrades', tradeId), {
-          id: tradeId,
-          authorId: firebaseUser.uid,
-          authorName: profile.traderHandle.slice(0, 60),
-          symbol: draft.symbol.slice(0, 20),
-          side: draft.side,
-          orderType: orderTypeVal,
-          timeframe: draft.timeframe,
-          entryPrice: VIP_LOCKED_TRADE_VALUE,
-          stopLoss: VIP_LOCKED_TRADE_VALUE,
-          tp1: VIP_LOCKED_TRADE_VALUE,
-          tp2: VIP_LOCKED_TRADE_VALUE,
-          riskPct: draft.riskPct.slice(0, 16),
-          status: 'ACTIVE',
-          setupType: draft.setupType,
-          notes: VIP_MASKED_NOTES,
-          isVip: true,
-          snapshotUrl: null,
-          outcomeImageUrl: null,
-          likesCount: 0,
-          copiedCount: 0,
-          timelineCount: 1,
-          ...autoFlagsPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'vipPayloads', tradeId), {
-          id: tradeId,
-          tradeId,
-          entryPrice: draft.entryPrice.slice(0, 24),
-          stopLoss: draft.stopLoss.slice(0, 24),
-          ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
-          ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
-          notes: cleanNotes,
-          snapshotUrl: resolvedSnapshotUrl,
-          timeline: [
-            {
+        const tradeId = `trd_${Date.now()}_${firebaseUser.uid.slice(0, 6)}`;
+        const initEventId = `evt_${Date.now()}_${firebaseUser.uid.slice(0, 4)}`;
+        const orderTypeVal: OrderType = draft.orderType ?? 'OFF';
+        const hasCustomSnap =
+          Boolean(draft.snapshotUrl?.trim()) &&
+          !isDefaultSignalImageUrl(draft.snapshotUrl);
+        const resolvedSnapshotUrl = (
+          hasCustomSnap
+            ? draft.snapshotUrl!.trim()
+            : getDefaultSignalImage(draft.side, draft.symbol, orderTypeVal)
+        ).slice(0, 500);
+        const cleanNotes = draft.notes.slice(0, 1000);
+        const resolvedTarget: TelegramTargetChannel = draft.targetChannel ?? 'AUTO';
+        const validProfitPips =
+          draft.autoProfitAlertEnabled &&
+          typeof draft.autoProfitPips === 'number' &&
+          Number.isFinite(draft.autoProfitPips) &&
+          draft.autoProfitPips > 0
+            ? draft.autoProfitPips
+            : undefined;
+        const autoFlagsPayload = {
+          autoTriggerAlerts: Boolean(draft.autoTriggerAlerts),
+          telegramTarget: resolvedTarget,
+          autoProfitAlertEnabled: Boolean(draft.autoProfitAlertEnabled && validProfitPips),
+          ...(validProfitPips !== undefined ? { autoProfitPips: validProfitPips } : {}),
+          autoProfitMoveSlBe: Boolean(draft.autoProfitMoveSlBe),
+          autoTp1MoveSlBe: draft.autoTp1MoveSlBe !== false,
+          autoNearTp1Enabled: nearTpSettings.autoNearTp1Enabled,
+          autoNearTp2Enabled: nearTpSettings.autoNearTp2Enabled,
+          ...(nearTpSettings.autoNearTpBufferPips !== undefined
+            ? {
+                autoNearTpBufferPips:
+                  nearTpSettings.autoNearTpBufferPips,
+              }
+            : {}),
+        };
+
+        try {
+          const batch = writeBatch(db);
+          if (draft.isVip) {
+            batch.set(doc(db, 'sharedTrades', tradeId), {
+              id: tradeId,
+              authorId: firebaseUser.uid,
+              authorName: profile.traderHandle.slice(0, 60),
+              symbol: draft.symbol.slice(0, 20),
+              side: draft.side,
+              orderType: orderTypeVal,
+              timeframe: draft.timeframe,
+              entryPrice: VIP_LOCKED_TRADE_VALUE,
+              stopLoss: VIP_LOCKED_TRADE_VALUE,
+              tp1: VIP_LOCKED_TRADE_VALUE,
+              tp2: VIP_LOCKED_TRADE_VALUE,
+              riskPct: draft.riskPct.slice(0, 16),
+              status: 'ACTIVE',
+              setupType: draft.setupType,
+              notes: VIP_MASKED_NOTES,
+              isVip: true,
+              snapshotUrl: null,
+              outcomeImageUrl: null,
+              likesCount: 0,
+              copiedCount: 0,
+              timelineCount: 1,
+              ...autoFlagsPayload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'vipPayloads', tradeId), {
+              id: tradeId,
+              tradeId,
+              entryPrice: draft.entryPrice.slice(0, 24),
+              stopLoss: draft.stopLoss.slice(0, 24),
+              ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
+              ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
+              notes: cleanNotes,
+              snapshotUrl: resolvedSnapshotUrl,
+              timeline: [
+                {
+                  id: initEventId,
+                  tradeId,
+                  authorId: firebaseUser.uid,
+                  kind: 'PUBLISHED',
+                  status: 'ACTIVE',
+                  note: cleanNotes,
+                  ...(hasCustomSnap ? { imageUrl: resolvedSnapshotUrl } : {}),
+                  createdAt: Date.now(),
+                },
+              ],
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(doc(db, 'sharedTrades', tradeId), {
+              id: tradeId,
+              authorId: firebaseUser.uid,
+              authorName: profile.traderHandle.slice(0, 60),
+              symbol: draft.symbol.slice(0, 20),
+              side: draft.side,
+              orderType: orderTypeVal,
+              timeframe: draft.timeframe,
+              entryPrice: draft.entryPrice.slice(0, 24),
+              stopLoss: draft.stopLoss.slice(0, 24),
+              ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
+              ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
+              riskPct: draft.riskPct.slice(0, 16),
+              status: 'ACTIVE',
+              setupType: draft.setupType,
+              notes: cleanNotes,
+              snapshotUrl: resolvedSnapshotUrl,
+              isVip: false,
+              likesCount: 0,
+              copiedCount: 0,
+              timelineCount: 1,
+              ...autoFlagsPayload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            batch.set(doc(db, 'sharedTrades', tradeId, 'timeline', initEventId), {
               id: initEventId,
               tradeId,
               authorId: firebaseUser.uid,
@@ -4253,93 +4316,70 @@ export default function App() {
               status: 'ACTIVE',
               note: cleanNotes,
               ...(hasCustomSnap ? { imageUrl: resolvedSnapshotUrl } : {}),
-              createdAt: Date.now(),
-            },
-          ],
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(doc(db, 'sharedTrades', tradeId), {
-          id: tradeId,
-          authorId: firebaseUser.uid,
-          authorName: profile.traderHandle.slice(0, 60),
-          symbol: draft.symbol.slice(0, 20),
-          side: draft.side,
-          orderType: orderTypeVal,
-          timeframe: draft.timeframe,
-          entryPrice: draft.entryPrice.slice(0, 24),
-          stopLoss: draft.stopLoss.slice(0, 24),
-          ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
-          ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
-          riskPct: draft.riskPct.slice(0, 16),
-          status: 'ACTIVE',
-          setupType: draft.setupType,
-          notes: cleanNotes,
-          snapshotUrl: resolvedSnapshotUrl,
-          isVip: false,
-          likesCount: 0,
-          copiedCount: 0,
-          timelineCount: 1,
-          ...autoFlagsPayload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, 'sharedTrades', tradeId, 'timeline', initEventId), {
-          id: initEventId,
-          tradeId,
-          authorId: firebaseUser.uid,
-          kind: 'PUBLISHED',
-          status: 'ACTIVE',
-          note: cleanNotes,
-          ...(hasCustomSnap ? { imageUrl: resolvedSnapshotUrl } : {}),
-          createdAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
+              createdAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            OperationType.CREATE,
+            null,
+            'Share Trade batch commit failed; Firestore does not identify the rejected document.'
+          );
+        }
 
-      if (draft.dispatchAlerts) {
-        await handleBroadcastTradeAlert(
-          {
-            id: tradeId,
-            authorId: firebaseUser.uid,
-            authorName: profile.traderHandle,
-            symbol: draft.symbol,
-            side: draft.side,
-            orderType: orderTypeVal,
-            timeframe: draft.timeframe,
-            entryPrice: draft.entryPrice,
-            stopLoss: draft.stopLoss,
-            ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
-            ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
-            riskPct: draft.riskPct,
-            status: 'ACTIVE',
-            setupType: draft.setupType,
-            notes: draft.notes,
-            snapshotUrl: resolvedSnapshotUrl,
-            isVip: draft.isVip,
-            isUnlocked: true,
-            telegramTarget: resolvedTarget,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            copiedCount: 0,
-            likes: 0,
-          },
-          'NEW_TRADE',
-          false,
-          Boolean(draft.includeLinks),
-          false,
-          resolvedTarget
-        );
-      } else {
-        const label =
-          orderTypeVal === 'LIMIT' ? `${draft.side} LIMIT` : draft.side;
-        showToast(
-          `Published ${draft.isVip ? 'VIP ' : ''}${label} ${draft.symbol} setup`
-        );
+        if (draft.dispatchAlerts) {
+          try {
+            await handleBroadcastTradeAlert(
+              {
+                id: tradeId,
+                authorId: firebaseUser.uid,
+                authorName: profile.traderHandle,
+                symbol: draft.symbol,
+                side: draft.side,
+                orderType: orderTypeVal,
+                timeframe: draft.timeframe,
+                entryPrice: draft.entryPrice,
+                stopLoss: draft.stopLoss,
+                ...(cleanTp1 ? { tp1: cleanTp1 } : {}),
+                ...(cleanTp2 ? { tp2: cleanTp2 } : {}),
+                riskPct: draft.riskPct,
+                status: 'ACTIVE',
+                setupType: draft.setupType,
+                notes: draft.notes,
+                snapshotUrl: resolvedSnapshotUrl,
+                isVip: draft.isVip,
+                isUnlocked: true,
+                telegramTarget: resolvedTarget,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                copiedCount: 0,
+                likes: 0,
+              },
+              'NEW_TRADE',
+              false,
+              Boolean(draft.includeLinks),
+              false,
+              resolvedTarget
+            );
+          } catch {
+            console.error(
+              'Share Trade was saved, but Telegram alert dispatch failed.'
+            );
+            showToast(
+              'Trade was published, but Telegram alert dispatch failed. Check delivery before retrying.'
+            );
+          }
+        } else {
+          const label =
+            orderTypeVal === 'LIMIT' ? `${draft.side} LIMIT` : draft.side;
+          showToast(
+            `Published ${draft.isVip ? 'VIP ' : ''}${label} ${draft.symbol} setup`
+          );
+        }
       }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
-    }
+    );
   };
 
   const handleUpdateTradeDetails = async (

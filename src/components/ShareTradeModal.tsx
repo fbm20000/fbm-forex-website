@@ -32,6 +32,10 @@ import {
   buildFormattedTradeAlert,
   buildVipPublicTeaserAlert,
 } from '../utils/telegramPreview';
+import {
+  getShareTradeProfitSettings,
+  getShareTradeNearTpSettings,
+} from '../utils/shareTradePipValidation';
 
 interface ShareTradeModalProps {
   isOpen: boolean;
@@ -147,8 +151,8 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
     }
   }, [pipsSummary.suggestedNearTpBufferPips, nearBufferTouched]);
 
-  const parsedProfitPips = parseFloat(autoProfitPipsInput);
-  const parsedNearBufferPips = parseFloat(autoNearTpBufferInput);
+  const parsedProfitPips = Number(autoProfitPipsInput);
+  const parsedNearBufferPips = Number(autoNearTpBufferInput);
 
   const profitTriggerPrice = useMemo(() => {
     if (!Number.isFinite(parsedProfitPips) || parsedProfitPips <= 0) return null;
@@ -335,21 +339,27 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
       ? 'Off'
       : (riskPct.trim() || 'Off').slice(0, 16);
 
-    const cleanProfitPips =
-      autoProfitAlertEnabled && Number.isFinite(parsedProfitPips) && parsedProfitPips > 0
-        ? Number(parsedProfitPips.toFixed(1))
-        : undefined;
-    if (autoProfitAlertEnabled && cleanProfitPips === undefined) {
-      setError('Enter a valid positive pip milestone for the Running in Profit alert.');
+    const nearTpSettings = getShareTradeNearTpSettings({
+      tp1: cleanTp1,
+      tp2: cleanTp2,
+      autoNearTp1Enabled,
+      autoNearTp2Enabled,
+      autoNearTpBufferPips: parsedNearBufferPips,
+    });
+    const profitSettings = getShareTradeProfitSettings({
+      enabled: autoProfitAlertEnabled,
+      autoProfitPips: parsedProfitPips,
+    });
+    if (profitSettings.valid === false) {
+      setError(profitSettings.error.message);
       return;
     }
-    const cleanNearBuffer =
-      (autoNearTp1Enabled || autoNearTp2Enabled) &&
-      Number.isFinite(parsedNearBufferPips) &&
-      parsedNearBufferPips > 0
-        ? Number(parsedNearBufferPips.toFixed(1))
-        : undefined;
+    if (nearTpSettings.valid === false) {
+      setError(nearTpSettings.error.message);
+      return;
+    }
 
+    const cleanProfitPips = profitSettings.autoProfitPips;
     setError(null);
     setSubmitting(true);
     try {
@@ -373,9 +383,11 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
         ...(cleanProfitPips !== undefined ? { autoProfitPips: cleanProfitPips } : {}),
         autoProfitMoveSlBe: Boolean(cleanProfitPips && autoProfitMoveSlBe),
         autoTp1MoveSlBe,
-        autoNearTp1Enabled: Boolean(cleanTp1 && autoNearTp1Enabled),
-        autoNearTp2Enabled: Boolean(cleanTp2 && autoNearTp2Enabled),
-        ...(cleanNearBuffer !== undefined ? { autoNearTpBufferPips: cleanNearBuffer } : {}),
+        autoNearTp1Enabled: nearTpSettings.autoNearTp1Enabled,
+        autoNearTp2Enabled: nearTpSettings.autoNearTp2Enabled,
+        ...(nearTpSettings.autoNearTpBufferPips !== undefined
+          ? { autoNearTpBufferPips: nearTpSettings.autoNearTpBufferPips }
+          : {}),
         includeLinks,
         targetChannel,
       });
@@ -1009,9 +1021,9 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                 <div className="flex items-center gap-1.5">
                   <input
                     type="number"
-                    min={1}
-                    step={1}
+                    step="any"
                     value={autoProfitPipsInput}
+                    disabled={!autoProfitAlertEnabled}
                     onChange={(e) => {
                       setProfitPipsTouched(true);
                       setAutoProfitPipsInput(e.target.value);
@@ -1114,9 +1126,14 @@ export const ShareTradeModal: React.FC<ShareTradeModalProps> = ({
                   <span className="text-[11px] text-[var(--color-muted)]">Within</span>
                   <input
                     type="number"
-                    min={1}
-                    step={0.5}
+                    step="any"
                     value={autoNearTpBufferInput}
+                    disabled={
+                      !(
+                        (autoNearTp1Enabled && Boolean(tp1.trim())) ||
+                        (autoNearTp2Enabled && Boolean(tp2.trim()))
+                      )
+                    }
                     onChange={(e) => {
                       setNearBufferTouched(true);
                       setAutoNearTpBufferInput(e.target.value);

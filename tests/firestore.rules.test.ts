@@ -87,15 +87,11 @@ before(async () => {
   const firebaseConfig: {
     firestore?: Array<{ database?: string; rules?: string }>;
   } = JSON.parse(
-    await readFile(new URL('../firebase.json', import.meta.url), 'utf8')
+    await readFile(new URL('../firebase.test.json', import.meta.url), 'utf8')
   );
-  assert.ok(
-    firebaseConfig.firestore?.some(
-      (database) =>
-        database.database === databaseId && database.rules === 'firestore.rules'
-    ),
-    `firebase.json must map ${databaseId} to firestore.rules`
-  );
+  assert.equal(firebaseConfig.firestore?.length, 1);
+  assert.equal(firebaseConfig.firestore?.[0]?.database, databaseId);
+  assert.equal(firebaseConfig.firestore?.[0]?.rules, 'firestore.rules');
   await clearNamedDatabase();
 });
 
@@ -257,6 +253,198 @@ function ownerFirestore(): Firestore {
 function vipFirestore(uid: string, email = `${uid}@example.com`): Firestore {
   return verifiedUserFirestore(uid, { email });
 }
+
+test('owner creates public and VIP trades with the authenticated UID', async () => {
+  const ownerUid = 'share-owner-emulator';
+  const owner = verifiedUserFirestore(ownerUid, {
+    email: 'ma12mobright@gmail.com',
+  });
+  const regular = verifiedUserFirestore('regular-user', {
+    email: 'regular@example.com',
+  });
+  const anonymous = anonymousFirestore();
+
+  await assertSucceeds(
+    setDoc(doc(owner, 'sharedTrades/trd_public_owner'), {
+      ...sharedTrade(),
+      id: 'trd_public_owner',
+      authorId: ownerUid,
+      authorName: 'Owner',
+      snapshotUrl: '/api/signal-card.png?symbol=XAU%2FUSD&side=BUY&orderType=MARKET',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertSucceeds(
+    setDoc(doc(owner, 'sharedTrades/trd_vip_owner'), {
+      ...maskedVipSharedTrade('trd_vip_owner'),
+      authorId: ownerUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const missingAuthor = {
+    ...sharedTrade(),
+    id: 'trd_missing_owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  Reflect.deleteProperty(missingAuthor, 'authorId');
+  await assertFails(
+    setDoc(doc(owner, 'sharedTrades/trd_missing_owner'), missingAuthor)
+  );
+
+  await assertFails(
+    setDoc(doc(owner, 'sharedTrades/trd_mismatched_owner'), {
+      ...sharedTrade(),
+      id: 'trd_mismatched_owner',
+      authorId: 'regular-user',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertFails(
+    setDoc(doc(regular, 'sharedTrades/trd_regular_owner'), {
+      ...sharedTrade(),
+      id: 'trd_regular_owner',
+      authorId: 'regular-user',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await assertFails(
+    setDoc(doc(anonymous, 'sharedTrades/trd_anonymous_owner'), {
+      ...sharedTrade(),
+      id: 'trd_anonymous_owner',
+      authorId: 'owner-1',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test('exact public publish batch matches shared trade and timeline rules', async () => {
+  const ownerUid = 'share-owner-emulator';
+  const owner = verifiedUserFirestore(ownerUid, {
+    email: 'ma12mobright@gmail.com',
+  });
+  const tradeId = 'trd_public_owner_batch';
+  const eventId = 'evt_public_owner_batch';
+  const trade = {
+    id: tradeId,
+    authorId: ownerUid,
+    authorName: 'Owner',
+    symbol: 'XAU/USD',
+    side: 'BUY',
+    orderType: 'MARKET',
+    timeframe: '1H',
+    entryPrice: '4350.00',
+    stopLoss: '4320.00',
+    tp1: '4380.00',
+    tp2: '4400.00',
+    riskPct: '1.0%',
+    status: 'ACTIVE',
+    setupType: 'High Conviction',
+    notes: 'Manage Your Risk',
+    snapshotUrl:
+      '/api/signal-card.png?symbol=XAU%2FUSD&side=BUY&orderType=MARKET',
+    isVip: false,
+    telegramTarget: 'AUTO',
+    autoTriggerAlerts: true,
+    autoProfitAlertEnabled: true,
+    autoProfitPips: 300,
+    autoProfitMoveSlBe: false,
+    autoTp1MoveSlBe: false,
+    autoNearTp1Enabled: true,
+    autoNearTp2Enabled: true,
+    autoNearTpBufferPips: 8,
+    likesCount: 0,
+    copiedCount: 0,
+    timelineCount: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const timelineEvent = {
+    id: eventId,
+    tradeId,
+    authorId: ownerUid,
+    kind: 'PUBLISHED',
+    status: 'ACTIVE',
+    note: 'Manage Your Risk',
+    createdAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(owner);
+  batch.set(doc(owner, `sharedTrades/${tradeId}`), trade);
+  batch.set(
+    doc(owner, `sharedTrades/${tradeId}/timeline/${eventId}`),
+    timelineEvent
+  );
+  await assertSucceeds(batch.commit());
+});
+
+test('exact VIP publish batch matches masked trade and private payload rules', async () => {
+  const ownerUid = 'share-owner-emulator';
+  const owner = verifiedUserFirestore(ownerUid, {
+    email: 'ma12mobright@gmail.com',
+  });
+  const tradeId = 'trd_vip_batch_owner';
+  const eventId = 'evt_vip_batch_owner';
+  const trade = {
+    ...maskedVipSharedTrade(tradeId),
+    authorId: ownerUid,
+    authorName: 'Owner',
+    symbol: 'XAU/USD',
+    orderType: 'MARKET',
+    timeframe: '1H',
+    riskPct: '1.0%',
+    setupType: 'High Conviction',
+    telegramTarget: 'AUTO',
+    autoTriggerAlerts: true,
+    autoProfitAlertEnabled: true,
+    autoProfitPips: 300,
+    autoProfitMoveSlBe: false,
+    autoTp1MoveSlBe: false,
+    autoNearTp1Enabled: true,
+    autoNearTp2Enabled: true,
+    autoNearTpBufferPips: 8,
+    timelineCount: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const privatePayload = {
+    id: tradeId,
+    tradeId,
+    entryPrice: '4350.00',
+    stopLoss: '4320.00',
+    tp1: '4380.00',
+    tp2: '4400.00',
+    notes: 'Manage Your Risk',
+    snapshotUrl:
+      '/api/signal-card.png?symbol=XAU%2FUSD&side=BUY&orderType=MARKET',
+    timeline: [
+      {
+        id: eventId,
+        tradeId,
+        authorId: ownerUid,
+        kind: 'PUBLISHED',
+        status: 'ACTIVE',
+        note: 'Manage Your Risk',
+        createdAt: Date.now(),
+      },
+    ],
+    updatedAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(owner);
+  batch.set(doc(owner, `sharedTrades/${tradeId}`), trade);
+  batch.set(doc(owner, `vipPayloads/${tradeId}`), privatePayload);
+  await assertSucceeds(batch.commit());
+});
 
 test('shared trade reads and writes fail closed for unclassified or unmasked VIP data', async () => {
   const missingFlagTrade = sharedTrade();
